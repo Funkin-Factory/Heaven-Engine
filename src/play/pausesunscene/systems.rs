@@ -5,6 +5,7 @@ use crate::core::audio::backend::{
     AudioPlayer, AudioSink, AudioSinkPlayback, PlaybackMode, PlaybackSettings, Volume,
 };
 use bevy::app::AppExit;
+use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
@@ -674,22 +675,32 @@ fn spawn_pause_scroll_sfx(commands: &mut Commands, pause: &PauseSubSceneState) {
     ));
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(SystemParam)]
+pub(super) struct PauseInputControls<'w, 's> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    controls: Res<'w, Controls>,
+    wheel: MessageReader<'w, 's, MouseWheel>,
+    wheel_acc: Local<'s, MouseWheelAccumulator>,
+    error_overlay: Option<Res<'w, crate::ui::script_errors::ScriptErrorOverlay>>,
+}
+
+#[derive(SystemParam)]
+pub(super) struct PauseInputTargets<'w> {
+    replay_player: Option<ResMut<'w, crate::play::replay::ReplayPlayer>>,
+    pending_reload: ResMut<'w, PendingSongReload>,
+    dialogue: ResMut<'w, crate::play::cutscene::DialogueRuntime>,
+    video: ResMut<'w, crate::play::cutscene::VideoCutsceneState>,
+    app_scene: ResMut<'w, crate::ui::AppScene>,
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn handle_pause_input(
     mut commands: Commands,
     time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
-    controls: Res<Controls>,
-    mut wheel: MessageReader<MouseWheel>,
-    mut wheel_acc: Local<MouseWheelAccumulator>,
-    error_overlay: Option<Res<crate::ui::script_errors::ScriptErrorOverlay>>,
-    mut replay_player: Option<ResMut<crate::play::replay::ReplayPlayer>>,
+    mut input: PauseInputControls,
     mut state: ResMut<PlayState>,
     mut pause: ResMut<PauseSubSceneState>,
-    mut pending_reload: ResMut<PendingSongReload>,
-    mut dialogue: ResMut<crate::play::cutscene::DialogueRuntime>,
-    mut video: ResMut<crate::play::cutscene::VideoCutsceneState>,
-    mut app_scene: ResMut<crate::ui::AppScene>,
+    mut targets: PauseInputTargets,
     mut exit: MessageWriter<AppExit>,
     mut menu_entries: Query<&mut PauseMenuEntryVisual>,
     mut meta_items: Query<
@@ -699,20 +710,21 @@ pub(super) fn handle_pause_input(
     mut bg_query: Query<&mut Visibility, With<PauseBackgroundVisual>>,
 ) {
     if !pause.active || !matches!(state.phase, PlayPhase::Paused(_)) || !pause.allow_input {
-        wheel.clear();
-        wheel_acc.reset();
+        input.wheel.clear();
+        input.wheel_acc.reset();
         return;
     }
 
     // Offset modification (Hold SHIFT + UP/DOWN) matching PauseSubState.hx.
-    let shift_held = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    let up_held = controls.pressed(&keys, Action::UiUp);
-    let down_held = controls.pressed(&keys, Action::UiDown);
+    let shift_held =
+        input.keys.pressed(KeyCode::ShiftLeft) || input.keys.pressed(KeyCode::ShiftRight);
+    let up_held = input.controls.pressed(&input.keys, Action::UiUp);
+    let down_held = input.controls.pressed(&input.keys, Action::UiDown);
     if shift_held && (up_held || down_held) {
-        wheel.clear();
-        wheel_acc.reset();
-        let up_just = controls.just_pressed(&keys, Action::UiUp);
-        let down_just = controls.just_pressed(&keys, Action::UiDown);
+        input.wheel.clear();
+        input.wheel_acc.reset();
+        let up_just = input.controls.just_pressed(&input.keys, Action::UiUp);
+        let down_just = input.controls.just_pressed(&input.keys, Action::UiDown);
         pause.last_offset_press_s += time.delta_secs();
 
         let mut offset = state.conductor.global_offset_ms;
@@ -743,7 +755,7 @@ pub(super) fn handle_pause_input(
     }
 
     // H key toggles pause overlay visibility for clean screenshots (PauseSubState.hx:870).
-    if keys.just_pressed(KeyCode::KeyH) {
+    if input.keys.just_pressed(KeyCode::KeyH) {
         pause.debug_hidden = !pause.debug_hidden;
         let vis = if pause.debug_hidden {
             Visibility::Hidden
@@ -765,16 +777,16 @@ pub(super) fn handle_pause_input(
     // Ignore Accept/Pause/Scroll on the first frame so opening the pause menu doesn't skip or close it.
     if pause.just_opened {
         pause.just_opened = false;
-        wheel.clear();
-        wheel_acc.reset();
+        input.wheel.clear();
+        input.wheel_acc.reset();
         return;
     }
 
-    let mut selection_delta = wheel_acc.drain_steps(&mut wheel);
-    if controls.just_pressed(&keys, Action::UiUp) {
+    let mut selection_delta = input.wheel_acc.drain_steps(&mut input.wheel);
+    if input.controls.just_pressed(&input.keys, Action::UiUp) {
         selection_delta -= 1;
     }
-    if controls.just_pressed(&keys, Action::UiDown) {
+    if input.controls.just_pressed(&input.keys, Action::UiDown) {
         selection_delta += 1;
     }
 
@@ -810,11 +822,15 @@ pub(super) fn handle_pause_input(
         }
     }
 
-    let accept_hit = controls.just_pressed(&keys, Action::Accept)
-        || keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
-    let back_hit = !crate::ui::script_errors::backspace_swallowed(error_overlay.as_deref())
-        && (controls.just_pressed(&keys, Action::Back)
-            || keys.any_just_pressed([KeyCode::Escape, KeyCode::Backspace]));
+    let accept_hit = input.controls.just_pressed(&input.keys, Action::Accept)
+        || input
+            .keys
+            .any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
+    let back_hit = !crate::ui::script_errors::backspace_swallowed(input.error_overlay.as_deref())
+        && (input.controls.just_pressed(&input.keys, Action::Back)
+            || input
+                .keys
+                .any_just_pressed([KeyCode::Escape, KeyCode::Backspace]));
 
     if accept_hit && pause.entry_count > 0 {
         let selected_action = menu_entries
@@ -831,40 +847,42 @@ pub(super) fn handle_pause_input(
                     if state.cutscenes.is_playing() {
                         state.request_cutscene_skip();
                     } else {
-                        video.queue_skip();
+                        targets.video.queue_skip();
                     }
                     state.resume();
                 }
                 PauseMenuAction::SkipConversation => {
-                    dialogue.queue_skip();
+                    targets.dialogue.queue_skip();
                     state.resume();
                 }
                 PauseMenuAction::RestartCutscene => {
                     if state.cutscenes.is_playing() {
                         state.cutscenes.request_restart();
                     } else {
-                        video.queue_restart();
+                        targets.video.queue_restart();
                     }
                     state.resume();
                 }
                 PauseMenuAction::RestartConversation => {
-                    dialogue.queue_restart();
+                    targets.dialogue.queue_restart();
                     state.resume();
                 }
                 PauseMenuAction::RestartSong => {
-                    if let Some(ref mut rp) = replay_player
+                    if let Some(ref mut rp) = targets.replay_player
                         && rp.is_active()
                     {
                         rp.stop();
                         state.replay_label = None;
                         state.playback_rate = 1.0;
-                        state.player_strumline.is_downscroll = app_scene.options.downscroll;
-                        state.opponent_strumline.is_downscroll = app_scene.options.downscroll;
-                        state.set_middlescroll_default(app_scene.options.middlescroll);
-                        state.player_strumline.ghost_tap_enabled = app_scene.options.ghost_tap;
-                        state.lazer_scoring = app_scene.options.lazer_scoring;
+                        state.player_strumline.is_downscroll = targets.app_scene.options.downscroll;
+                        state.opponent_strumline.is_downscroll =
+                            targets.app_scene.options.downscroll;
+                        state.set_middlescroll_default(targets.app_scene.options.middlescroll);
+                        state.player_strumline.ghost_tap_enabled =
+                            targets.app_scene.options.ghost_tap;
+                        state.lazer_scoring = targets.app_scene.options.lazer_scoring;
                         state.conductor.global_offset_ms =
-                            f64::from(app_scene.options.global_offset);
+                            f64::from(targets.app_scene.options.global_offset);
                     }
                     state.needs_reset = true;
                     state.resume();
@@ -883,7 +901,8 @@ pub(super) fn handle_pause_input(
                     }
                 }
                 PauseMenuAction::ChangeDifficulty(diff) => {
-                    pending_reload.request = Some((state.chart.song_id.clone(), Some(diff), None));
+                    targets.pending_reload.request =
+                        Some((state.chart.song_id.clone(), Some(diff), None));
                     state.resume();
                 }
                 PauseMenuAction::EnablePracticeMode => {
@@ -894,18 +913,18 @@ pub(super) fn handle_pause_input(
                 }
                 PauseMenuAction::ExitToMenu | PauseMenuAction::ReturnToChartEditor => {
                     pause.allow_input = false;
-                    if app_scene.started_from_cli {
+                    if targets.app_scene.started_from_cli {
                         exit.write(AppExit::Success);
                     } else {
                         // The song stays paused while the stickers cover it.
-                        app_scene.exit_to_menu_requested = true;
+                        targets.app_scene.exit_to_menu_requested = true;
                     }
                 }
             }
         }
     } else if back_hit && pause.exit_submenu() {
         spawn_pause_scroll_sfx(&mut commands, &pause);
-    } else if controls.just_pressed(&keys, Action::Pause) || back_hit {
+    } else if input.controls.just_pressed(&input.keys, Action::Pause) || back_hit {
         state.resume();
     }
 }

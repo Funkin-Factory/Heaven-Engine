@@ -737,10 +737,6 @@ pub(crate) fn sync_menu_letterbox_system(
         };
         let (pos, size) =
             compute_letterbox_viewport(window.physical_width(), window.physical_height());
-        let target_scaling = ScalingMode::Fixed {
-            width: SCREEN_WIDTH,
-            height: SCREEN_HEIGHT,
-        };
         for (mut cam, mut proj) in &mut menu_cams {
             let needs_vp = !matches!(
                 &cam.viewport,
@@ -754,9 +750,17 @@ pub(crate) fn sync_menu_letterbox_system(
                 });
             }
             if let Projection::Orthographic(ref mut ortho) = *proj
-                && ortho.scaling_mode != target_scaling
+                && !matches!(
+                    ortho.scaling_mode,
+                    ScalingMode::Fixed { width, height }
+                        if (width - SCREEN_WIDTH).abs() < f32::EPSILON
+                            && (height - SCREEN_HEIGHT).abs() < f32::EPSILON
+                )
             {
-                ortho.scaling_mode = target_scaling;
+                ortho.scaling_mode = ScalingMode::Fixed {
+                    width: SCREEN_WIDTH,
+                    height: SCREEN_HEIGHT,
+                };
             }
         }
     } else {
@@ -765,7 +769,7 @@ pub(crate) fn sync_menu_letterbox_system(
                 cam.viewport = None;
             }
             if let Projection::Orthographic(ref mut ortho) = *proj
-                && ortho.scaling_mode != ScalingMode::WindowSize
+                && !matches!(ortho.scaling_mode, ScalingMode::WindowSize)
             {
                 ortho.scaling_mode = ScalingMode::WindowSize;
             }
