@@ -7,7 +7,3 @@ lint = ["clippy", "--all-targets", "--locked", "--", "-D", "warnings"]
 test-all = ["test", "--locked", "--", "--include-ignored"]
 # Only the unversioned tests of specific mods in tests/local. Needs that folder and its mods/.
 test-local = ["test", "--locked", "--features", "local-tests", "--", "local_tests::"]
-
-[target.x86_64-pc-windows-msvc]
-# Rust's bundled LLVM linker (`lld-link` mode): links Bevy several times faster than MSVC `link.exe`.
-linker = "rust-lld.exe"
