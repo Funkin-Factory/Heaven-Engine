@@ -57,7 +57,7 @@ function getRepoSlug() {
   } catch {
     // Fallback below
   }
-  return "nasencs/Heaven-Engine";
+  return "Funkin-Factory/Heaven-Engine";
 }
 
 function getCurrentBranch() {

@@ -120,7 +120,7 @@ fn an_index_past_the_timeline_draws_nothing() {
     let built = build_composite_clip(
         &atlas,
         &indices,
-        &clip(r#"{"name": "idle", "prefix": "Idle", "frameIndices": [0, 100000]}"#),
+        &clip(r#"{"name": "idle", "prefix": "BF idle dance", "animType": "symbol", "frameIndices": [0, 100000]}"#),
     )
     .expect("one index is in the timeline");
     assert_eq!(built.frames.len(), 2);
@@ -130,8 +130,71 @@ fn an_index_past_the_timeline_draws_nothing() {
         build_composite_clip(
             &atlas,
             &indices,
-            &clip(r#"{"name": "idle", "prefix": "Idle", "frameIndices": [100000]}"#),
+            &clip(r#"{"name": "idle", "prefix": "BF idle dance", "animType": "symbol", "frameIndices": [100000]}"#),
         )
         .is_none()
     );
+}
+
+/// Dad's `idle-hold` asks for frame 12 of a 12-frame label: flixel-animate skips it, and drawing
+/// it empty made him vanish before every beat. The same clip must keep its attachments and
+/// symbol overrides on the same frames.
+#[test]
+fn an_index_past_a_frame_label_is_dropped() {
+    use crate::core::render::animations::atlas_composite::{
+        build_composite_clip, collect_symbol_anchors, evaluate_frame_with_overrides,
+    };
+    let atlas = AnimateAtlas::from_dir("assets/gameplay/characters/dad/daddy-dearest")
+        .expect("load Dad's atlas");
+    let indices: HashMap<String, usize> = atlas
+        .sprites
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.name.clone(), i))
+        .collect();
+    let clip = |json: &str| serde_json::from_str::<BaseAnimationData>(json).expect("clip parses");
+    let idle = build_composite_clip(
+        &atlas,
+        &indices,
+        &clip(r#"{"name": "idle", "prefix": "Idle"}"#),
+    )
+    .expect("idle");
+    assert_eq!(idle.frames.len(), 12);
+
+    let hold = clip(r#"{"name": "idle-hold", "prefix": "Idle", "frameIndices": [11, 12, 0, 1]}"#);
+    let built = build_composite_clip(&atlas, &indices, &hold).expect("idle-hold");
+    assert_eq!(built.frames.len(), 3);
+    assert!(built.frames.iter().all(|pieces| !pieces.is_empty()));
+
+    let anchors = collect_symbol_anchors(&atlas, &indices, &hold, "chest");
+    assert_eq!(anchors.len(), built.frames.len());
+    let overrides = HashMap::from([("no such symbol".to_string(), 0)]);
+    for (cursor, pieces) in built.frames.iter().enumerate() {
+        let overridden = evaluate_frame_with_overrides(&atlas, &indices, &hold, cursor, &overrides)
+            .expect("frame exists");
+        assert_eq!(overridden.len(), pieces.len());
+        for (a, b) in overridden.iter().zip(pieces) {
+            assert_eq!((a.sprite_index, a.matrix), (b.sprite_index, b.matrix));
+        }
+    }
+}
+
+/// A clip without a label plays the whole timeline and keeps empty frames (QT: Rewired's saw).
+#[test]
+fn an_index_past_the_whole_timeline_stays_empty() {
+    use crate::core::render::animations::atlas_composite::build_composite_clip;
+    let atlas = AnimateAtlas::from_dir("assets/gameplay/characters/dad/daddy-dearest")
+        .expect("load Dad's atlas");
+    let indices: HashMap<String, usize> = atlas
+        .sprites
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.name.clone(), i))
+        .collect();
+    let attack: BaseAnimationData =
+        serde_json::from_str(r#"{"name": "attack", "frameIndices": [0, 100000, 1]}"#)
+            .expect("clip parses");
+    let built = build_composite_clip(&atlas, &indices, &attack).expect("attack");
+    let empty: Vec<bool> = built.frames.iter().map(Vec::is_empty).collect();
+    assert_eq!(empty, [false, true, false]);
 }

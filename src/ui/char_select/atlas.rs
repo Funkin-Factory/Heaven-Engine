@@ -24,7 +24,7 @@ use crate::core::missing_assets::report_unresolved;
 use crate::mods::ModRegistry;
 use crate::play::characters::spawn::CompositeAffine2d;
 use crate::play::shaders::defs::{FunkinBlendMode, SpriteFilter};
-use crate::ui::genesis_style::png_size;
+use crate::ui::genesis_style::png_file_size;
 use crate::ui::results::character::apply_symbol_scales;
 use crate::ui::results::data::SymbolScale;
 use crate::ui::sprite_fx::MenuSpriteFx;
@@ -101,6 +101,8 @@ pub(crate) struct SheetSource {
     pub(crate) tint_layer: Option<&'static str>,
     /// Symbols drawn bigger (`scaleElement`).
     pub(crate) symbol_scales: Vec<SymbolScale>,
+    /// Folder of the one mod to read `path` from, enabled or not; `None` looks through the mods.
+    pub(crate) root: Option<PathBuf>,
 }
 
 impl SheetSource {
@@ -112,6 +114,21 @@ impl SheetSource {
             pixel_art: false,
             tint_layer: None,
             symbol_scales: Vec::new(),
+            root: None,
+        }
+    }
+
+    fn file(&self, rel: &str, mods: &ModRegistry) -> Option<PathBuf> {
+        match &self.root {
+            Some(root) => Some(root.join(rel)).filter(|file| file.is_file()),
+            None => mods.resolve_file(rel),
+        }
+    }
+
+    fn dir(&self, mods: &ModRegistry) -> Option<PathBuf> {
+        match &self.root {
+            Some(root) => Some(root.join(&self.path)).filter(|dir| dir.is_dir()),
+            None => mods.resolve_dir(&self.path),
         }
     }
 }
@@ -130,6 +147,11 @@ pub(crate) struct Sheet {
 impl Sheet {
     pub(crate) fn size(&self) -> [f32; 2] {
         self.bounds.1
+    }
+
+    /// Frames of `clip`; `None` when the sheet does not have it.
+    pub(crate) fn clip_len(&self, clip: &str) -> Option<usize> {
+        self.clips.get(clip).map(|c| c.frames.len())
     }
 
     fn style(&self, piece: &CompositePiece) -> PieceStyle {
@@ -335,7 +357,7 @@ impl ActorLoad {
                 }
             };
         }
-        let Some(dir) = mods.resolve_dir(&source.path) else {
+        let Some(dir) = source.dir(mods) else {
             report_unresolved(source.path, "atlas not found");
             return Self::Failed;
         };
@@ -477,14 +499,14 @@ fn load_sheet(
     let mut canvas: Option<[f32; 2]> = None;
     for path in &paths {
         let png = format!("{path}.png");
-        let Some(image) = mods.resolve_file(&png) else {
+        let Some(image) = source.file(&png, mods) else {
             if *path == base {
                 return None;
             }
             report_unresolved(path.clone(), "sprite sheet not found");
             continue;
         };
-        let frames = sheet_frames(source.kind, &image, png_size(mods, &png))?;
+        let frames = sheet_frames(source.kind, &image, png_file_size(&image))?;
         let size = frames.iter().fold(UVec2::ONE, |size, f| {
             size.max(UVec2::new(f.x + f.width, f.y + f.height))
         });
@@ -668,6 +690,31 @@ pub(crate) struct ActorLook {
     pub(crate) fx: MenuSpriteFx,
 }
 
+impl ActorLook {
+    fn piece_fx(&self, style: PieceStyle) -> MenuSpriteFx {
+        let mut fx = self.fx.clone();
+        match style {
+            PieceStyle::Plain => {}
+            PieceStyle::Tint => {
+                let [r, g, b] = self.tint;
+                fx = fx.with(SpriteFilter::PureColor {
+                    color: [r, g, b, 1.0],
+                });
+            }
+            PieceStyle::Add => fx.blend = FunkinBlendMode::AddSrgb,
+            PieceStyle::Multiply => fx.blend = FunkinBlendMode::Multiply,
+            PieceStyle::Screen => fx.blend = FunkinBlendMode::Screen,
+            PieceStyle::Overlay => {
+                fx.blend = FunkinBlendMode::Multiply;
+                fx = fx.with(SpriteFilter::PureColor {
+                    color: [0.72, 0.7, 1.0, 1.0],
+                });
+            }
+        }
+        fx
+    }
+}
+
 /// One sprite on screen.
 pub(crate) struct Actor {
     pub(crate) sheet: Arc<Sheet>,
@@ -688,25 +735,7 @@ impl Actor {
             .iter()
             .zip(sheet.pool_sizes())
             .map(|(style, size)| {
-                let mut fx = look.fx.clone();
-                match style {
-                    PieceStyle::Plain => {}
-                    PieceStyle::Tint => {
-                        let [r, g, b] = look.tint;
-                        fx = fx.with(SpriteFilter::PureColor {
-                            color: [r, g, b, 1.0],
-                        });
-                    }
-                    PieceStyle::Add => fx.blend = FunkinBlendMode::AddSrgb,
-                    PieceStyle::Multiply => fx.blend = FunkinBlendMode::Multiply,
-                    PieceStyle::Screen => fx.blend = FunkinBlendMode::Screen,
-                    PieceStyle::Overlay => {
-                        fx.blend = FunkinBlendMode::Multiply;
-                        fx = fx.with(SpriteFilter::PureColor {
-                            color: [0.72, 0.7, 1.0, 1.0],
-                        });
-                    }
-                }
+                let fx = look.piece_fx(*style);
                 (0..size)
                     .map(|_| {
                         let mut entity = commands.spawn((
@@ -731,6 +760,20 @@ impl Actor {
             look,
             pools,
         }
+    }
+
+    /// Changes the effects of every piece.
+    pub(crate) fn set_fx(&mut self, commands: &mut Commands, fx: MenuSpriteFx) {
+        self.look.fx = fx;
+        for (style, pool) in STYLES.iter().zip(&self.pools) {
+            for &entity in pool {
+                commands.entity(entity).insert(self.look.piece_fx(*style));
+            }
+        }
+    }
+
+    pub(crate) fn set_z(&mut self, z: f32) {
+        self.look.z = z;
     }
 
     /// Plays `clip` from its first frame; `false` when the sheet does not have it.

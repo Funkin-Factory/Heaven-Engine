@@ -24,11 +24,11 @@ run time. Cutscene video playback needs a working
 `ffmpeg` next to the executable or in `PATH`.
 
 The game assets live in their own repository,
-[Heaven-Engine-Assets](https://github.com/nasencs/Heaven-Engine-Assets), linked here as the
+[Heaven-Engine-Assets](https://github.com/Funkin-Factory/Heaven-Engine-Assets), linked here as the
 `assets/` git submodule. Clone both together:
 
 ```sh
-git clone --recurse-submodules https://github.com/nasencs/Heaven-Engine.git
+git clone --recurse-submodules https://github.com/Funkin-Factory/Heaven-Engine.git
 git submodule update --init             # in a clone made without --recurse-submodules
 ```
 
@@ -56,6 +56,7 @@ Details in [docs/TESTING.md](docs/TESTING.md).
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Map of `src/` as it exists today. |
 | [docs/TESTING.md](docs/TESTING.md) | How tests are organized, run and added. |
 | [docs/CLI-FLAGS.md](docs/CLI-FLAGS.md) | Command-line flags and environment variables. |
+| [docs/MOD-MENU.md](docs/MOD-MENU.md) | The mod menu: keys, `mods.json` and how a mod adds its icon and chair characters. |
 | [docs/DISCORD-RPC.md](docs/DISCORD-RPC.md) | Discord Rich Presence setup, automatic states and modding API. |
 | [docs/heaven_api.lua](docs/heaven_api.lua) | Auto-generated LuaLS (`---@meta`) scripting API definitions for VS Code autocomplete. |
 | [docs/SCRIPTING-API.md](docs/SCRIPTING-API.md) | Scripting API guide for Rhai and Lua (English, with examples). |

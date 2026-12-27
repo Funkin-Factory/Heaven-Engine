@@ -481,6 +481,25 @@ impl ScriptHost {
         self.absorb_context_requests(ctx, 0);
     }
 
+    /// Drops the tweens of what a retry resets on the HUD (lanes, HUD camera), so one left from
+    /// the last attempt does not keep changing it. Their callbacks do not run.
+    pub fn cancel_hud_tweens(&mut self) {
+        self.tweens.retain(|t| {
+            !matches!(
+                (&t.target, t.prop),
+                (TweenTarget::Lane(_), _)
+                    | (
+                        TweenTarget::Camera,
+                        TweenProp::HudX
+                            | TweenProp::HudY
+                            | TweenProp::HudAngle
+                            | TweenProp::HudZoom
+                            | TweenProp::DefaultHudZoom
+                    )
+            )
+        });
+    }
+
     pub fn tick_timers_and_tweens(&mut self, dt_s: f64, ctx: &mut ScriptContext) {
         let dt = dt_s.max(0.0);
 

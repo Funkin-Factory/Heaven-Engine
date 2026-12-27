@@ -14,6 +14,9 @@ mod tick;
 use performer::*;
 use tick::*;
 
+pub(crate) use performer::labels;
+pub(crate) use tick::Input as MenuKeys;
+
 pub(crate) mod atlas;
 
 pub(crate) mod model;

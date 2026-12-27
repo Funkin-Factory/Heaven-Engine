@@ -18,25 +18,36 @@ fn build_id_is_date_and_hex_seconds_of_day() {
 }
 
 #[test]
-fn prototype_watermark_names_the_build_and_carries_the_notice() {
-    let channel = ReleaseChannel::Prototype;
+fn version_label_keeps_the_build_id_in_parentheses() {
     assert_eq!(
-        version_label(channel, "20261216.0A8C0"),
-        "Prototype 20261216.0A8C0"
+        version_label("0.1.0-alpha.1", "20261216.0A8C0"),
+        "v0.1.0-alpha.1 (20261216.0A8C0)"
     );
     assert_eq!(
-        watermark_version(channel, "20261216.0A8C0"),
-        "(Prototype 20261216.0A8C0, everything is subject to change!)"
+        version_label("1.0.0", "20261216.0A8C0"),
+        "v1.0.0 (20261216.0A8C0)"
     );
-    assert_eq!(watermark_notice(channel), Some(PROTOTYPE_NOTICE));
-    assert!(PROTOTYPE_NOTICE.starts_with("Remember, this build is just a working prototype"));
 }
 
 #[test]
-fn stable_watermark_drops_the_prototype_texts() {
-    let channel = ReleaseChannel::Stable;
-    let version = watermark_version(channel, "20261216.0A8C0");
-    assert_eq!(version, format!("(v{ENGINE_VERSION})"));
-    assert!(!version.contains("Prototype") && !version.contains("subject to change"));
-    assert_eq!(watermark_notice(channel), None);
+fn channel_follows_the_pre_release_part_of_the_version() {
+    for (version, channel) in [
+        ("0.1.0-alpha.1", ReleaseChannel::Alpha),
+        ("0.2.0-dev", ReleaseChannel::Alpha),
+        ("0.1.0-beta.2", ReleaseChannel::Beta),
+        ("0.1.0-rc.1", ReleaseChannel::Beta),
+        ("0.1.0", ReleaseChannel::Stable),
+        ("1.0.0+linux-x64", ReleaseChannel::Stable),
+    ] {
+        assert_eq!(ReleaseChannel::from_version(version), channel, "{version}");
+    }
+}
+
+#[test]
+fn only_pre_release_channels_carry_a_notice() {
+    let alpha = ReleaseChannel::Alpha.notice().expect("alpha notice");
+    assert!(alpha.contains("alpha") && alpha.contains("subject to change"));
+    let beta = ReleaseChannel::Beta.notice().expect("beta notice");
+    assert!(beta.contains("beta"));
+    assert_eq!(ReleaseChannel::Stable.notice(), None);
 }

@@ -14,6 +14,7 @@ use super::loader::{
     sort_mods_by_priority_and_deps,
 };
 use super::manifest::{ModError, ModManifest, load_manifest_for_dir};
+use super::mod_list::{InstalledMod, ModList, ModListError};
 
 const POLYMOD_APPEND_DIR: &str = "_append";
 const POLYMOD_MERGE_DIR: &str = "_merge";
@@ -37,6 +38,9 @@ pub struct ModRegistry {
     pub disabled_mods: Vec<(String, String)>,
     pub load_warnings: Vec<String>,
     pub reload_count: u64,
+    /// The player's choices in the mod menu, and the file they are kept in (`None`: memory only).
+    mod_list: ModList,
+    mod_list_path: Option<PathBuf>,
     script_io: ScriptIoMemo,
 }
 
@@ -48,10 +52,12 @@ impl Default for ModRegistry {
 
 impl ModRegistry {
     pub fn from_default_dirs() -> Self {
-        Self::discover_multi(
+        let path = heaven_app::resolve_user_paths().mod_list_file();
+        Self::discover_with_list(
             resolve_assets_dir(),
             resolve_mods_dir(),
             resolve_extra_mods_dirs(),
+            Some(path),
         )
     }
 
@@ -64,6 +70,16 @@ impl ModRegistry {
         mods_dir: PathBuf,
         extra_mods_dirs: Vec<PathBuf>,
     ) -> Self {
+        Self::discover_with_list(assets_dir, mods_dir, extra_mods_dirs, None)
+    }
+
+    /// [`Self::discover_multi`] with the player's choices read from (and saved to) `mod_list_path`.
+    pub fn discover_with_list(
+        assets_dir: PathBuf,
+        mods_dir: PathBuf,
+        extra_mods_dirs: Vec<PathBuf>,
+        mod_list_path: Option<PathBuf>,
+    ) -> Self {
         let mut reg = Self {
             assets_dir,
             mods_dir,
@@ -72,6 +88,11 @@ impl ModRegistry {
             disabled_mods: Vec::new(),
             load_warnings: Vec::new(),
             reload_count: 0,
+            mod_list: mod_list_path
+                .as_deref()
+                .map(ModList::load)
+                .unwrap_or_default(),
+            mod_list_path,
             script_io: ScriptIoMemo::default(),
         };
         let _ = reg.scan_mods();
@@ -84,42 +105,65 @@ impl ModRegistry {
         self.scan_mods()
     }
 
+    /// Turns on `enabled` (lowest precedence first), turns off `disabled`, saves the choice and
+    /// reloads. The choice applies even when it cannot be saved.
+    pub fn set_mod_list(
+        &mut self,
+        enabled: Vec<String>,
+        disabled: Vec<String>,
+    ) -> Result<(), ModListError> {
+        self.mod_list.set(enabled, disabled);
+        if let Err(err) = self.reload() {
+            self.load_warnings.push(err.to_string());
+        }
+        match &self.mod_list_path {
+            Some(path) => self.mod_list.save(path),
+            None => Ok(()),
+        }
+    }
+
     /// Drops remembered script file, directory, and listing results.
     pub fn clear_script_io_memo(&self) {
         self.script_io.clear();
     }
 
-    fn scan_mods(&mut self) -> Result<(), ModError> {
-        self.mods.clear();
-        self.disabled_mods.clear();
-        self.load_warnings.clear();
+    /// Every mod folder: the usable ones, enabled or not, and the broken ones with their problem.
+    pub fn installed_mods(&self) -> Vec<InstalledMod> {
+        let mut warnings = Vec::new();
+        self.scan_installed(&mut warnings).unwrap_or_default()
+    }
 
-        let mut roots: Vec<(PathBuf, bool)> = Vec::with_capacity(1 + self.extra_mods_dirs.len());
-        roots.push((self.mods_dir.clone(), true));
+    /// Folders with a mod, without reading them.
+    pub fn mod_folders(&self) -> Vec<PathBuf> {
+        self.scan_folders(&mut Vec::new()).unwrap_or_default()
+    }
+
+    fn scan_folders(&self, warnings: &mut Vec<String>) -> Result<Vec<PathBuf>, ModError> {
+        let mut roots: Vec<(&PathBuf, bool)> = Vec::with_capacity(1 + self.extra_mods_dirs.len());
+        roots.push((&self.mods_dir, true));
         for extra in &self.extra_mods_dirs {
-            if !roots.iter().any(|(existing, _)| existing == extra) {
-                roots.push((extra.clone(), false));
+            if !roots.iter().any(|(existing, _)| *existing == extra) {
+                roots.push((extra, false));
             }
         }
 
-        let exts = default_script_extensions();
-        let mut seen_ids = HashSet::new();
-        let mut discovered = Vec::new();
-
+        let mut folders = Vec::new();
         for (root, is_primary) in roots {
             if !root.is_dir() {
                 continue;
             }
 
-            let entries = match fs::read_dir(&root) {
+            let entries = match fs::read_dir(root) {
                 Ok(entries) => entries,
                 Err(source) => {
                     if !is_primary || source.kind() == std::io::ErrorKind::PermissionDenied {
-                        self.load_warnings
-                            .push(format!("cannot read mod root {}: {source}", root.display()));
+                        warnings.push(format!("cannot read mod root {}: {source}", root.display()));
                         continue;
                     }
-                    return Err(ModError::Io { path: root, source });
+                    return Err(ModError::Io {
+                        path: root.clone(),
+                        source,
+                    });
                 }
             };
 
@@ -134,59 +178,103 @@ impl ModRegistry {
                 })
                 .collect();
             dirs.sort();
+            folders.append(&mut dirs);
+        }
+        Ok(folders)
+    }
 
-            for mod_dir in dirs {
-                let folder_name = mod_dir
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("unnamed")
-                    .to_string();
-
-                let (manifest, manifest_path) = match load_manifest_for_dir(&mod_dir) {
-                    Ok(pair) => pair,
-                    Err(err) => {
-                        self.load_warnings.push(err.to_string());
-                        self.disabled_mods.push((folder_name, err.to_string()));
-                        continue;
-                    }
-                };
-
-                if !manifest.enabled {
-                    self.disabled_mods.push((
-                        manifest.id.clone(),
-                        "disabled by manifest or marker".to_string(),
-                    ));
+    fn scan_installed(&self, warnings: &mut Vec<String>) -> Result<Vec<InstalledMod>, ModError> {
+        let mut enabled_ids = HashSet::new();
+        let mut installed: Vec<InstalledMod> = Vec::new();
+        for mod_dir in self.scan_folders(warnings)? {
+            let (manifest, manifest_path) = match load_manifest_for_dir(&mod_dir) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    warnings.push(err.to_string());
+                    let folder_name = mod_dir
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("unnamed");
+                    installed.push(InstalledMod {
+                        manifest: ModManifest::fallback_for_dir(folder_name),
+                        root: mod_dir,
+                        manifest_path: None,
+                        enabled: false,
+                        problem: Some(err.cause()),
+                    });
                     continue;
                 }
-
-                if !seen_ids.insert(manifest.id.clone()) {
-                    self.load_warnings.push(format!(
-                        "duplicate mod id '{}' at {} ignored",
-                        manifest.id,
-                        mod_dir.display()
-                    ));
-                    self.disabled_mods
-                        .push((manifest.id.clone(), "duplicate mod id".to_string()));
-                    continue;
-                }
-
-                let raw_scripts =
-                    discover_mod_scripts(&mod_dir, &manifest.id, manifest.priority, exts);
-                let scripts = filter_mod_scripts_by_manifest_language(
-                    &manifest,
-                    raw_scripts,
-                    &mut self.load_warnings,
-                );
-                discovered.push(LoadedMod {
-                    manifest,
-                    root: mod_dir,
-                    manifest_path,
-                    scripts,
-                });
+            };
+            let enabled = self.mod_list.is_enabled(&manifest);
+            let duplicate = enabled && !enabled_ids.insert(manifest.id.clone());
+            if duplicate {
+                warnings.push(format!(
+                    "duplicate mod id '{}' at {} ignored",
+                    manifest.id,
+                    mod_dir.display()
+                ));
             }
+            installed.push(InstalledMod {
+                manifest,
+                root: mod_dir,
+                manifest_path,
+                enabled: enabled && !duplicate,
+                problem: duplicate.then(|| "duplicate mod id".to_string()),
+            });
+        }
+        Ok(installed)
+    }
+
+    fn scan_mods(&mut self) -> Result<(), ModError> {
+        self.mods.clear();
+        self.disabled_mods.clear();
+        self.load_warnings.clear();
+
+        let mut warnings = Vec::new();
+        let installed = self.scan_installed(&mut warnings);
+        self.load_warnings = warnings;
+        let exts = default_script_extensions();
+        let mut discovered = Vec::new();
+        for found in installed? {
+            if let Some(problem) = found.problem {
+                self.disabled_mods.push((found.manifest.id, problem));
+                continue;
+            }
+            if !found.enabled {
+                self.disabled_mods.push((
+                    found.manifest.id,
+                    "disabled in the mod menu, by its manifest or by a marker".to_string(),
+                ));
+                continue;
+            }
+            let mut manifest = found.manifest;
+            manifest.enabled = true;
+            let raw_scripts =
+                discover_mod_scripts(&found.root, &manifest.id, manifest.priority, exts);
+            let scripts = filter_mod_scripts_by_manifest_language(
+                &manifest,
+                raw_scripts,
+                &mut self.load_warnings,
+            );
+            discovered.push(LoadedMod {
+                manifest,
+                root: found.root,
+                manifest_path: found.manifest_path,
+                scripts,
+            });
         }
 
-        self.mods = sort_mods_by_priority_and_deps(discovered, &mut self.load_warnings);
+        self.mods =
+            sort_mods_by_priority_and_deps(discovered, &self.mod_list, &mut self.load_warnings);
+        if !self.mod_list.enabled.is_empty() {
+            // The player's order rules wherever priorities are compared (script order).
+            for (place, loaded) in (0_i32..).zip(&mut self.mods) {
+                loaded.manifest.priority = place;
+                for script in &mut loaded.scripts {
+                    script.priority = place;
+                }
+            }
+        }
         Ok(())
     }
 

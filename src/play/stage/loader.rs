@@ -8,7 +8,7 @@ use crate::core::missing_assets::{io_reason, report_missing_file};
 
 use crate::animations::animate_atlas::AnimateAtlas;
 use crate::animations::atlas_composite::{
-    CompositeClip, build_composite_clip, compute_atlas_whole_bounds, sample_default_composite_clip,
+    CompositeClip, build_composite_clip, flixel_whole_bounds, sample_default_composite_clip,
 };
 use crate::animations::{
     AnimationController, AtlasSettings, SparrowAtlas, add_sparrow_animations,
@@ -382,7 +382,7 @@ fn load_composite_stage_prop(
         .or_else(|| clips.values().next());
     let (bounds_min, mut bounds_size) = ref_clip
         .map(|c| (c.bounds_min, c.bounds_size))
-        .unwrap_or_else(|| compute_atlas_whole_bounds(&atlas, &indices));
+        .unwrap_or_else(|| flixel_whole_bounds(&atlas));
     if prop.atlas_settings.apply_stage_matrix
         && !prop.atlas_settings.post_stage_matrix_apply
         && let Some(sm) = atlas.stage_matrix

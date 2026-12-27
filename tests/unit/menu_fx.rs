@@ -8,7 +8,7 @@ use bevy::time::TimeUpdateStrategy;
 use crate::play::shaders::defs::{
     FunkinBlendMode, SHADER_MODE_ANGLE_MASK, SHADER_MODE_BLUE_FADE, SHADER_MODE_FADE_BOTTOM,
     SHADER_MODE_FADE_TOP, SHADER_MODE_GAUSSIAN_BLUR, SHADER_MODE_HSV, SHADER_MODE_PURE_COLOR,
-    SpriteFilter,
+    SHADER_MODE_REPLACE_COLOR, SpriteFilter,
 };
 use crate::play::shaders::material::{FunkinSpriteMaterial, FunkinSpriteUniform};
 use crate::ui::results::sprites::FlxSparrow;
@@ -87,6 +87,19 @@ fn vslice_menu_shader_settings_reach_the_uniform() {
     assert_eq!(uniform.filter_2, Vec4::new(90.0, 0.5, 0.25, 1.0));
     assert_eq!(uniform.filter_3, Vec4::new(1.0, 0.0, 0.0, 0.5));
     assert_eq!(uniform.filter_4, Vec4::new(0.25, 0.3, 0.2, 0.0));
+
+    let replaced = MenuSpriteFx::default()
+        .with(SpriteFilter::ReplaceColor {
+            from: [0.0, 1.0, 0.04],
+            to: [0.5, 0.25, 1.0],
+            threshold: 0.12,
+        })
+        .config()
+        .unwrap();
+    assert_eq!(replaced.mode_flags, SHADER_MODE_REPLACE_COLOR);
+    let uniform = FunkinSpriteUniform::from_config(&replaced, 0.0, false, false);
+    assert_eq!(uniform.filter_7, Vec4::new(0.0, 1.0, 0.04, 0.12));
+    assert_eq!(uniform.filter_8, Vec4::new(0.5, 0.25, 1.0, 0.0));
 
     // Defaults leave a sprite unchanged when a mode is on without settings.
     let plain = FunkinSpriteUniform::default();

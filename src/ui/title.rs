@@ -26,7 +26,7 @@ const TITLE_GF_PATH: &str = "ui/title/gf-dance-title";
 const TITLE_TEXT_DIR: &str = "ui/title/title-screen-text";
 const TITLE_NG_PATH: &str = "ui/title/newgrounds-logo.png";
 const TITLE_NG_CLASSIC_PATH: &str = "ui/title/newgrounds-logo-classic.png";
-const FREAKY_MENU_PATH: &str = "ui/main-menu/freaky-menu/freaky-menu.ogg";
+use crate::ui::main_menu::FREAKY_MENU_PATH;
 const RINGTONE_PATH: &str = "ui/title/girlfriends-ringtone/girlfriends-ringtone.ogg";
 const CONFIRM_SFX_PATH: &str = "ui/main-menu/confirm-menu.ogg";
 

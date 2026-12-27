@@ -803,6 +803,7 @@ pub(crate) fn menu_state_name(app_scene: &AppScene, menu: &MainMenuState) -> Opt
             MainMenuSubScreen::Options | MainMenuSubScreen::ControllerSetup => "options",
             MainMenuSubScreen::Credits => "credits",
             MainMenuSubScreen::CharacterSelect => "character_select",
+            MainMenuSubScreen::Mods => "mods",
         }),
     }
 }

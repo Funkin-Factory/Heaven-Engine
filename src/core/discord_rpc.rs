@@ -611,6 +611,7 @@ pub fn build_automatic_activity(
                 }
                 Some(MainMenuSubScreen::Credits) => "Viewing Credits",
                 Some(MainMenuSubScreen::CharacterSelect) => "Choosing a Character",
+                Some(MainMenuSubScreen::Mods) => "Choosing Mods",
                 _ => "In Main Menu",
             };
             DiscordActivity {

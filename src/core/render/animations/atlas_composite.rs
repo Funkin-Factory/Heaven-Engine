@@ -105,15 +105,14 @@ pub fn build_composite_clip(
         return None;
     }
     if !anim.frame_indices.is_empty() {
-        if anim.frame_indices.iter().all(|&idx| idx >= frames.len()) {
+        let by_label = resolve_timeline(atlas, &anim.anim_type, query)?.by_label;
+        let selected = select_frames(&anim.frame_indices, frames.len(), by_label);
+        if selected.iter().all(Option::is_none) {
             return None;
         }
-        // flixel-animate's `Layer.getFrameAtIndex`: an index past the timeline draws nothing,
-        // so the clip keeps its length and is empty on those frames.
-        frames = anim
-            .frame_indices
-            .iter()
-            .map(|&idx| frames.get(idx).cloned().unwrap_or_default())
+        frames = selected
+            .into_iter()
+            .map(|idx| idx.and_then(|i| frames.get(i).cloned()).unwrap_or_default())
             .collect();
     }
     let fps = if anim.frame_rate > 0.0 {
@@ -140,7 +139,7 @@ pub fn sample_default_composite_clip(
     if frames.is_empty() {
         return None;
     }
-    let (bounds_min, bounds_size) = compute_atlas_whole_bounds(atlas, indices);
+    let (bounds_min, bounds_size) = flixel_whole_bounds(atlas);
     Some(CompositeClip {
         frames,
         fps: atlas.framerate.max(1.0),
@@ -168,52 +167,6 @@ fn expand_pieces_bounds(pieces: &[CompositePiece], bounds: &mut [f32; 4]) -> boo
         }
     }
     any
-}
-
-/// Computes `flixel-animate`'s `Timeline._bounds` (`getWholeBounds`) across all frames
-/// of a layer list, returning `(bounds_min, bounds_size)`.
-pub fn compute_layers_bounds(
-    atlas: &AnimateAtlas,
-    indices: &HashMap<String, usize>,
-    layers: &[AnimateTimelineLayer],
-) -> ([f32; 2], [f32; 2]) {
-    let total = layers_duration(layers);
-    let mut bounds = [
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-    ];
-    let mut scratch = Vec::new();
-    let mut any = false;
-    for tick in 0..total {
-        scratch.clear();
-        collect_tick(
-            atlas,
-            indices,
-            layers,
-            tick,
-            [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-            [1.0; 4],
-            0,
-            &mut scratch,
-            None,
-            None,
-        );
-        if expand_pieces_bounds(&scratch, &mut bounds) {
-            any = true;
-        }
-    }
-    finalize_bounds(any, bounds)
-}
-
-/// Computes `flixel-animate`'s `Timeline._bounds` (`getWholeBounds`) across all frames
-/// of visible main-timeline layers, returning `(bounds_min, bounds_size)`.
-pub fn compute_atlas_whole_bounds(
-    atlas: &AnimateAtlas,
-    indices: &HashMap<String, usize>,
-) -> ([f32; 2], [f32; 2]) {
-    compute_layers_bounds(atlas, indices, &atlas.main_layers)
 }
 
 #[allow(dead_code)]
@@ -383,36 +336,83 @@ pub(super) fn find_symbol_layers<'a>(
         .map(|(_, layers)| layers.as_slice())
 }
 
+/// Timeline an animation plays, and its frames there.
+struct ClipTimeline<'a> {
+    layers: &'a [AnimateTimelineLayer],
+    ticks: Vec<usize>,
+    /// The frames come from a frame label of the main timeline.
+    by_label: bool,
+}
+
+fn resolve_timeline<'a>(
+    atlas: &'a AnimateAtlas,
+    anim_type: &str,
+    query: &str,
+) -> Option<ClipTimeline<'a>> {
+    let whole = |layers: &'a [AnimateTimelineLayer]| ClipTimeline {
+        layers,
+        ticks: (0..layers_duration(layers)).collect(),
+        by_label: false,
+    };
+    if anim_type.eq_ignore_ascii_case("symbol")
+        && let Some(layers) = find_symbol_layers(atlas, query)
+    {
+        return Some(whole(layers));
+    }
+    let ticks = atlas.find_frame_label_indices(query);
+    if !ticks.is_empty() {
+        return Some(ClipTimeline {
+            layers: &atlas.main_layers,
+            ticks,
+            by_label: true,
+        });
+    }
+    find_symbol_layers(atlas, query)
+        .or_else(|| (!atlas.main_layers.is_empty()).then_some(atlas.main_layers.as_slice()))
+        .map(whole)
+}
+
+/// Frames of a clip with `frameIndices`, among the `frame_count` its timeline has; `None` draws
+/// nothing. As in flixel-animate, an index past a frame label is dropped
+/// (`addByFrameLabelIndices`), while one past a symbol or whole timeline stays as an empty frame
+/// (`addBySymbolIndices`, `Layer.getFrameAtIndex`).
+fn select_frames(
+    frame_indices: &[usize],
+    frame_count: usize,
+    by_label: bool,
+) -> Vec<Option<usize>> {
+    frame_indices
+        .iter()
+        .map(|&idx| (idx < frame_count).then_some(idx))
+        .filter(|frame| frame.is_some() || !by_label)
+        .collect()
+}
+
+impl ClipTimeline<'_> {
+    /// Timeline tick of each frame of the clip; `None` draws nothing.
+    fn clip_ticks(&self, frame_indices: &[usize]) -> Vec<Option<usize>> {
+        if frame_indices.is_empty() {
+            return self.ticks.iter().copied().map(Some).collect();
+        }
+        select_frames(frame_indices, self.ticks.len(), self.by_label)
+            .into_iter()
+            .map(|frame| frame.and_then(|i| self.ticks.get(i).copied()))
+            .collect()
+    }
+}
+
 fn sample_composite_timeline(
     atlas: &AnimateAtlas,
     indices: &HashMap<String, usize>,
     anim_type: &str,
     prefix: &str,
 ) -> (Vec<Vec<CompositePiece>>, [f32; 2], [f32; 2]) {
-    if anim_type.eq_ignore_ascii_case("symbol")
-        && let Some(layers) = find_symbol_layers(atlas, prefix)
-    {
-        let frames = sample_layers_composite(atlas, indices, layers, None);
-        let (bmin, bsize) = compute_layers_bounds(atlas, indices, layers);
-        return (frames, bmin, bsize);
-    }
-    let ticks = atlas.find_frame_label_indices(prefix);
-    if !ticks.is_empty() {
-        let frames = sample_layer_ticks(atlas, indices, &atlas.main_layers, &ticks);
-        let (bmin, bsize) = compute_layers_bounds(atlas, indices, &atlas.main_layers);
-        return (frames, bmin, bsize);
-    }
-    if let Some(layers) = find_symbol_layers(atlas, prefix) {
-        let frames = sample_layers_composite(atlas, indices, layers, None);
-        let (bmin, bsize) = compute_layers_bounds(atlas, indices, layers);
-        return (frames, bmin, bsize);
-    }
-    if !atlas.main_layers.is_empty() {
-        let frames = sample_layers_composite(atlas, indices, &atlas.main_layers, None);
-        let (bmin, bsize) = compute_layers_bounds(atlas, indices, &atlas.main_layers);
-        return (frames, bmin, bsize);
-    }
-    (Vec::new(), [0.0, 0.0], [100.0, 100.0])
+    let Some(timeline) = resolve_timeline(atlas, anim_type, prefix) else {
+        return (Vec::new(), [0.0, 0.0], [100.0, 100.0]);
+    };
+    let frames = sample_layer_ticks(atlas, indices, timeline.layers, &timeline.ticks);
+    let (bmin, bsize) = flixel_layers_bounds(atlas, timeline.layers);
+    (frames, bmin, bsize)
 }
 
 fn sample_layers_composite(
@@ -499,44 +499,23 @@ pub fn collect_symbol_anchors(
     } else {
         &anim.prefix
     };
-    let (layers, ticks): (&[AnimateTimelineLayer], Vec<usize>) =
-        if anim.anim_type.eq_ignore_ascii_case("symbol")
-            && let Some(layers) = find_symbol_layers(atlas, query)
-        {
-            (layers, (0..layers_duration(layers)).collect())
-        } else {
-            let label_ticks = atlas.find_frame_label_indices(query);
-            if !label_ticks.is_empty() {
-                (&atlas.main_layers, label_ticks)
-            } else if let Some(layers) = find_symbol_layers(atlas, query) {
-                (layers, (0..layers_duration(layers)).collect())
-            } else if !atlas.main_layers.is_empty() {
-                (
-                    &atlas.main_layers,
-                    (0..layers_duration(&atlas.main_layers)).collect(),
-                )
-            } else {
-                return Vec::new();
-            }
-        };
-
-    let selected_ticks: Vec<usize> = if anim.frame_indices.is_empty() {
-        ticks
-    } else {
-        anim.frame_indices
-            .iter()
-            .filter_map(|&idx| ticks.get(idx).copied())
-            .collect()
+    let Some(timeline) = resolve_timeline(atlas, &anim.anim_type, query) else {
+        return Vec::new();
     };
+    let selected_ticks = timeline.clip_ticks(&anim.frame_indices);
 
     let mut out = Vec::with_capacity(selected_ticks.len());
-    for t in selected_ticks {
+    for tick in selected_ticks {
         let mut frame_pieces = Vec::new();
         let mut anchors = Vec::new();
+        let Some(t) = tick else {
+            out.push(anchors);
+            continue;
+        };
         collect_tick(
             atlas,
             indices,
-            layers,
+            timeline.layers,
             t,
             [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
             [1.0; 4],
@@ -668,38 +647,14 @@ pub fn evaluate_frame_with_overrides(
     } else {
         &anim.prefix
     };
-    let (layers, ticks): (&[AnimateTimelineLayer], Vec<usize>) =
-        if anim.anim_type.eq_ignore_ascii_case("symbol")
-            && let Some(layers) = find_symbol_layers(atlas, query)
-        {
-            (layers, (0..layers_duration(layers)).collect())
-        } else {
-            let label_ticks = atlas.find_frame_label_indices(query);
-            if !label_ticks.is_empty() {
-                (&atlas.main_layers, label_ticks)
-            } else if let Some(layers) = find_symbol_layers(atlas, query) {
-                (layers, (0..layers_duration(layers)).collect())
-            } else if !atlas.main_layers.is_empty() {
-                (
-                    &atlas.main_layers,
-                    (0..layers_duration(&atlas.main_layers)).collect(),
-                )
-            } else {
-                return None;
-            }
-        };
-    let tick = if anim.frame_indices.is_empty() {
-        *ticks.get(frame_cursor)?
-    } else {
-        let mapped = *anim.frame_indices.get(frame_cursor)?;
-        *ticks.get(mapped)?
-    };
+    let timeline = resolve_timeline(atlas, &anim.anim_type, query)?;
+    let tick = (*timeline.clip_ticks(&anim.frame_indices).get(frame_cursor)?)?;
     let mut out = Vec::new();
     let ov = (!overrides.is_empty()).then_some(overrides);
     collect_tick(
         atlas,
         indices,
-        layers,
+        timeline.layers,
         tick,
         [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
         [1.0; 4],
@@ -1174,13 +1129,22 @@ fn flixel_timeline_bounds(
     rect.unwrap_or(BoundsRect::ZERO)
 }
 
-/// flixel-animate's `Timeline._bounds` of the main timeline, measured the way it does when the
-/// atlas loads (`getWholeBounds`): every frame's box, where a nested symbol contributes the
-/// box of its own contents transformed as a whole (so rotated symbols count with their
-/// rotated box, not their tight outline), movie clips their first frame and masked layers
-/// only the part inside their mask. Returns `(bounds_min, bounds_size)`.
+/// [`flixel_layers_bounds`] of the main timeline.
 pub fn flixel_whole_bounds(atlas: &AnimateAtlas) -> ([f32; 2], [f32; 2]) {
-    let layers = &atlas.main_layers;
+    flixel_layers_bounds(atlas, &atlas.main_layers)
+}
+
+/// flixel-animate's `Timeline._bounds` of a timeline (main or a symbol's), measured the way it
+/// does when the atlas loads (`getWholeBounds`): every frame's box, where a nested symbol
+/// contributes the box of its own contents transformed as a whole (so rotated symbols count
+/// with their rotated box, not their tight outline), movie clips their first frame and masked
+/// layers only the part inside their mask. Returns `(bounds_min, bounds_size)`.
+///
+/// Clips are placed by the corner of this box, so a tight outline would shift them.
+fn flixel_layers_bounds(
+    atlas: &AnimateAtlas,
+    layers: &[AnimateTimelineLayer],
+) -> ([f32; 2], [f32; 2]) {
     let mut rect: Option<BoundsRect> = None;
     for index in 0..layers_duration(layers) {
         let bounds = flixel_timeline_bounds(atlas, layers, index as i64, 0);

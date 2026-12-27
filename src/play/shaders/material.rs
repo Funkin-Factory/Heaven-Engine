@@ -44,6 +44,10 @@ pub struct FunkinSpriteUniform {
     pub filter_5: Vec4,
     /// .xyz = sRGB colour under an `AddSrgb` sprite
     pub filter_6: Vec4,
+    /// `.xyz` = replaced colour, `.w` = threshold.
+    pub filter_7: Vec4,
+    /// `.xyz` = the colour that replaces it.
+    pub filter_8: Vec4,
 }
 
 impl Default for FunkinSpriteUniform {
@@ -71,6 +75,8 @@ impl Default for FunkinSpriteUniform {
             filter_4: Vec4::new(1.0, 0.5, 0.25, 0.0),
             filter_5: Vec4::new(360.0, -360.0, 1.0, 0.0),
             filter_6: Vec4::ZERO,
+            filter_7: Vec4::new(0.0, 0.0, 0.0, 0.1),
+            filter_8: Vec4::ZERO,
         }
     }
 }
@@ -155,6 +161,8 @@ impl FunkinSpriteUniform {
                 0.0,
             ),
             filter_6: Vec3::from_array(cfg.filter.add_backdrop).extend(0.0),
+            filter_7: Vec4::from_array(cfg.filter.replace_from),
+            filter_8: Vec3::from_array(cfg.filter.replace_to).extend(0.0),
             filter_5: Vec4::new(
                 cfg.filter.screen_fade[0],
                 cfg.filter.screen_fade[1],

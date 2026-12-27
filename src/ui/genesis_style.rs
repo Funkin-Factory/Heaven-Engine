@@ -117,7 +117,11 @@ pub fn lerp_rgb(current: [f32; 3], target: [f32; 3], t: f32) -> [f32; 3] {
 /// Reads the pixel size of a PNG from its header without decoding it, so layouts can be
 /// computed for GPU-only textures (whose `Image` never stays in the main world).
 pub fn png_size(mods: &ModRegistry, rel_png: &str) -> Option<Vec2> {
-    let path = mods.resolve_file(rel_png)?;
+    png_file_size(&mods.resolve_file(rel_png)?)
+}
+
+/// [`png_size`] of a file on disk.
+pub fn png_file_size(path: &std::path::Path) -> Option<Vec2> {
     let mut header = [0u8; 24];
     std::fs::File::open(path)
         .ok()?

@@ -791,6 +791,7 @@ pub fn parse_menu_screen(name: &str) -> Option<MainMenuSubScreen> {
         "controller" | "controller_setup" | "gamepad" => Some(MainMenuSubScreen::ControllerSetup),
         "credits" => Some(MainMenuSubScreen::Credits),
         "character_select" | "char_select" => Some(MainMenuSubScreen::CharacterSelect),
+        "mods" => Some(MainMenuSubScreen::Mods),
         _ => None,
     }
 }

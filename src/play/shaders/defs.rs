@@ -18,6 +18,7 @@ pub const SHADER_MODE_BLUE_FADE: u32 = 1 << 19;
 pub const SHADER_MODE_FADE_TOP: u32 = 1 << 20;
 pub const SHADER_MODE_FADE_BOTTOM: u32 = 1 << 21;
 pub const SHADER_MODE_SCREEN_FADE: u32 = 1 << 22;
+pub const SHADER_MODE_REPLACE_COLOR: u32 = 1 << 23;
 
 pub const SHADER_FLAG_USE_ALT_MASK: u32 = 1 << 8;
 pub const SHADER_FLAG_HAS_AUX_TEX: u32 = 1 << 10;
@@ -292,6 +293,13 @@ pub enum SpriteFilter {
         bottom_px: f32,
         spread_px: f32,
     },
+    /// V-Slice `replace-color.frag`: turns the hues within `threshold` (0..1 of the wheel) of
+    /// `from`'s into those of `to`, scaling saturation and value alike.
+    ReplaceColor {
+        from: [f32; 3],
+        to: [f32; 3],
+        threshold: f32,
+    },
 }
 
 /// Parameters of the [`SpriteFilter`] modes.
@@ -312,6 +320,9 @@ pub struct SpriteFilterParams {
     pub screen_fade: [f32; 3],
     /// [`SpriteFilter::AddBackdrop`].
     pub add_backdrop: [f32; 3],
+    /// [`SpriteFilter::ReplaceColor`]: `from` and the threshold, then `to`.
+    pub replace_from: [f32; 4],
+    pub replace_to: [f32; 3],
 }
 
 impl Default for SpriteFilterParams {
@@ -328,6 +339,8 @@ impl Default for SpriteFilterParams {
             vertical_fade: [0.5, 0.25],
             screen_fade: [360.0, -360.0, 1.0],
             add_backdrop: [0.0; 3],
+            replace_from: [0.0, 0.0, 0.0, 0.1],
+            replace_to: [0.0; 3],
         }
     }
 }
@@ -474,6 +487,15 @@ impl SpriteShaderConfig {
             } => {
                 params.screen_fade = [360.0 - top_px, 360.0 - bottom_px, spread_px.max(1e-3)];
                 SHADER_MODE_SCREEN_FADE
+            }
+            SpriteFilter::ReplaceColor {
+                from,
+                to,
+                threshold,
+            } => {
+                params.replace_from = [from[0], from[1], from[2], threshold.max(1e-3)];
+                params.replace_to = to;
+                SHADER_MODE_REPLACE_COLOR
             }
         };
         self.mode_flags |= mode_flags;

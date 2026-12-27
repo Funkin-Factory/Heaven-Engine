@@ -4,6 +4,7 @@
 pub mod android_storage;
 pub mod loader;
 pub mod manifest;
+pub mod mod_list;
 pub mod scripting;
 pub mod store;
 pub mod vfs;
@@ -19,6 +20,8 @@ pub use android_storage::{
 pub use loader::{DiscoveredScript, ScriptScope};
 #[allow(unused_imports)]
 pub use manifest::{ModAuthor, ModDependencyEntry, ModError, ModManifest};
+#[allow(unused_imports)]
+pub use mod_list::{InstalledMod, ModList};
 pub use store::ModStore;
 #[allow(unused_imports)]
 pub use vfs::{LoadedMod, ModRegistry};

@@ -28,6 +28,8 @@ pub(crate) enum OptionsAction {
     SessionPractice,
     /// Opens the controller setup screen.
     ControllerSetup,
+    /// Opens the mod menu.
+    ModMenu,
     /// Steps a mod-registered preference.
     ModPref {
         mod_id: String,
@@ -163,6 +165,13 @@ pub(crate) fn build_options_items_for_caps(
                 });
             }
             SettingCategory::Mods => {
+                items.push(OptionsItem {
+                    category,
+                    label: "Mod Menu".into(),
+                    value: "[Enter]".into(),
+                    description: "Turn your mods on and off and choose their order.".into(),
+                    action: OptionsAction::ModMenu,
+                });
                 push_mod_pref_items(&mut items, category, prefs, false);
             }
             _ => {}
@@ -299,7 +308,8 @@ pub(super) fn apply_option_action(
             }
         }
         // Handled in the Options input code (they change sub-screen / start a capture).
-        OptionsAction::KeybindLane(_) | OptionsAction::ControllerSetup => {}
+        OptionsAction::KeybindLane(_) | OptionsAction::ControllerSetup | OptionsAction::ModMenu => {
+        }
         OptionsAction::ResetKeybinds => {
             if let Some(p) = prefs {
                 p.reset_note_keybinds();

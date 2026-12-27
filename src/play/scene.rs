@@ -156,6 +156,8 @@ pub struct PlayState {
     pub hud_element_alpha: crate::play::hud::elements::HudElementAlpha,
     pub hud_alpha: f32,
     pub hud_alpha_tween: Option<LinearTween>,
+    /// What a retry restores the HUD to; `None` until the song finishes loading.
+    pub loaded_hud: Option<crate::play::hud::elements::LoadedHud>,
     pub master_volume: f64,
     /// Bus analysis handed to scripts (set every frame from the audio output).
     pub audio_analyzer: Option<crate::core::audio::fx::AudioAnalyzer>,
@@ -437,6 +439,7 @@ impl PlayState {
             hud_element_alpha: crate::play::hud::elements::HudElementAlpha::default(),
             hud_alpha: 1.0,
             hud_alpha_tween: None,
+            loaded_hud: None,
             master_volume: 1.0,
             audio_analyzer: None,
             strums_swapped: false,
@@ -555,6 +558,37 @@ impl PlayState {
             duration_s,
             ease_kind,
         ));
+    }
+
+    /// Remembers the HUD as the load hooks left it, for retries. Call it once the song is
+    /// loaded, before its first countdown.
+    pub fn remember_loaded_hud(&mut self) {
+        self.loaded_hud = Some(crate::play::hud::elements::LoadedHud {
+            visible: self.hud_visible,
+            alpha: self.hud_alpha,
+            alpha_tween: self.hud_alpha_tween,
+            element_alpha: self.hud_element_alpha,
+            lanes: [&self.player_strumline, &self.opponent_strumline]
+                .map(|strum| strum.receptors.each_ref().map(|rec| rec.mods())),
+        });
+    }
+
+    fn restore_loaded_hud(&mut self) {
+        let Some(hud) = self.loaded_hud else {
+            return;
+        };
+        self.hud_visible = hud.visible;
+        self.hud_alpha = hud.alpha;
+        self.hud_alpha_tween = hud.alpha_tween;
+        self.hud_element_alpha = hud.element_alpha;
+        for (strum, lanes) in [&mut self.player_strumline, &mut self.opponent_strumline]
+            .into_iter()
+            .zip(hud.lanes)
+        {
+            for (rec, mods) in strum.receptors.iter_mut().zip(lanes) {
+                rec.set_mods(mods);
+            }
+        }
     }
 
     pub fn enter_loading_phase(&mut self) {
@@ -825,6 +859,7 @@ impl PlayState {
         for rec in &mut self.opponent_strumline.receptors {
             rec.reset_modchart();
         }
+        self.restore_loaded_hud();
         self.modchart.reset_for_retry();
         self.script_prop_positions.clear();
         self.script_prop_scales.clear();

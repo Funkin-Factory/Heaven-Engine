@@ -11,11 +11,10 @@ use crate::utils::constants::SCREEN_HEIGHT;
 
 use super::SoundTrayState;
 use super::components::{
-    BACKING_BAR_OPACITY, BAR_COUNT, BOX_ASSET_PATH, GRAPHIC_SCALE, LERP_ALPHA_DURATION_S,
-    LERP_PRECISION, LERP_Y_DURATION_S, SOUNDTRAY_CAMERA_ORDER, SoundTrayAssets,
-    SoundTrayBackingBar, SoundTrayBar, SoundTrayBg, SoundTrayOverlayCamera, SoundTrayRoot,
-    TRAY_HIDDEN_Y_FLX, TRAY_SCALE, TRAY_WORLD_HEIGHT, VOLUME_DOWN_SOUND_PATH,
-    VOLUME_MAX_SOUND_PATH, VOLUME_UP_SOUND_PATH, bar_local_center, soundtray_render_layer,
+    BACKING_BAR_OPACITY, BAR_COUNT, BOX_ASSET_PATH, GRAPHIC_SCALE, SOUNDTRAY_CAMERA_ORDER,
+    SoundTrayAssets, SoundTrayBackingBar, SoundTrayBar, SoundTrayBg, SoundTrayOverlayCamera,
+    SoundTrayRoot, TRAY_SCALE, TRAY_WORLD_HEIGHT, VOLUME_DOWN_SOUND_PATH, VOLUME_MAX_SOUND_PATH,
+    VOLUME_UP_SOUND_PATH, bar_local_center, soundtray_render_layer,
 };
 use super::persistence::save_sound_preferences;
 
@@ -28,7 +27,7 @@ fn resolve_ui_asset(mods: Option<&ModRegistry>, rel: &str) -> String {
         .unwrap_or_else(|| rel.to_string())
 }
 
-fn smooth_lerp_precision(
+pub(super) fn smooth_lerp_precision(
     base: f32,
     target: f32,
     dt_s: f32,
@@ -231,41 +230,10 @@ pub(super) fn update_soundtray(
         ),
     >,
 ) {
-    let elapsed = time.delta_secs();
-    let has_volume = state.has_audible_volume();
-
-    if has_volume {
-        if state.timer_s > 0.0 {
-            state.timer_s -= elapsed;
-            if state.timer_s <= 0.0 {
-                state.timer_s = 0.0;
-                state.lerp_y_pos = TRAY_HIDDEN_Y_FLX;
-                state.alpha_target = 0.0;
-            }
-        } else if state.current_y <= -TRAY_WORLD_HEIGHT {
-            state.visible = false;
-        }
-    } else if !state.visible {
-        state.show_tray();
-    }
-
-    state.current_y = smooth_lerp_precision(
-        state.current_y,
-        state.lerp_y_pos,
-        elapsed,
-        LERP_Y_DURATION_S,
-        LERP_PRECISION,
-    );
-    state.current_alpha = smooth_lerp_precision(
-        state.current_alpha,
-        state.alpha_target,
-        elapsed,
-        LERP_ALPHA_DURATION_S,
-        LERP_PRECISION,
-    );
+    state.advance(time.delta_secs());
 
     let world_y = flx_y_to_world_y(state.current_y);
-    let root_vis = if state.visible {
+    let root_vis = if state.is_visible() {
         Visibility::Visible
     } else {
         Visibility::Hidden

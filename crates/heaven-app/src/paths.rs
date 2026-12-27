@@ -126,6 +126,11 @@ impl UserPaths {
         self.data_dir.join("save.json")
     }
 
+    /// Mods the player turned on or off, and their order (`mods.json`).
+    pub fn mod_list_file(&self) -> PathBuf {
+        self.data_dir.join("mods.json")
+    }
+
     /// Recorded plays (`replays/<song>/<time>-<difficulty>.hrp`).
     pub fn replays_dir(&self) -> PathBuf {
         self.data_dir.join("replays")

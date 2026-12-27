@@ -39,6 +39,21 @@ pub enum ModError {
     NotFound(String),
 }
 
+impl ModError {
+    /// What is wrong, without the path: for places that already say which mod it is.
+    pub(crate) fn cause(&self) -> String {
+        match self {
+            Self::Io { source, .. } => source.to_string(),
+            Self::InvalidToml { source, .. } => format!("mod.toml: {}", source.message()),
+            Self::InvalidJson { source, .. } => source.to_string(),
+            Self::InvalidScriptingLanguage { value, .. } => {
+                format!("unknown scripting language '{value}'")
+            }
+            Self::InvalidPath(_) | Self::NotFound(_) => self.to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ModAuthor {

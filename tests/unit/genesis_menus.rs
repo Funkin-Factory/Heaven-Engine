@@ -278,6 +278,7 @@ fn each_mod_gets_its_own_options_tab() {
     assert_eq!(
         order,
         [
+            (None, "Mod Menu"),
             (Some("qt-rewired"), "Label lang"),
             (Some("qt-rewired"), "Label saw"),
             (Some("zeta"), "Label a"),
@@ -285,8 +286,8 @@ fn each_mod_gets_its_own_options_tab() {
         ]
     );
     // Q/E steps from one mod's tab to the next.
-    let qt_first = mod_rows[0].0;
-    let zeta_first = mod_rows[2].0;
+    let qt_first = mod_rows[1].0;
+    let zeta_first = mod_rows[3].0;
     assert_eq!(options_category_jump(&items, qt_first + 1, 1), zeta_first);
     assert_eq!(options_category_jump(&items, zeta_first, -1), qt_first);
 }

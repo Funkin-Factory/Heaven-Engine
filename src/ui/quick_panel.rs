@@ -5,7 +5,7 @@ use bevy::prelude::*;
 
 use crate::animations::SparrowAtlas;
 use crate::mods::ModRegistry;
-use crate::ui::main_menu::{MainMenuState, MainMenuSubScreen};
+use crate::ui::main_menu::{MainMenuState, MainMenuSubScreen, fade_to_sub_screen};
 use crate::ui::menu_shared::{ActiveScene, AppScene, MenuSharedState, play_menu_sfx};
 use crate::utils::constants::FONT_VCR_OSD_MONO;
 
@@ -63,6 +63,7 @@ fn radial_row_layout(idx: usize, count: usize) -> (f32, f32) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuickPanelAction {
     Freeplay,
+    Mods,
     Options,
     HeavenComposer,
     CrashLogs,
@@ -83,6 +84,12 @@ pub const QUICK_PANEL_ITEMS: &[QuickPanelItem] = &[
         description: "Jump straight into Freeplay song selection.",
         icon_path: "ui/quick-panel/icons/freeplay.png",
         action: QuickPanelAction::Freeplay,
+    },
+    QuickPanelItem {
+        label: "Mods",
+        description: "Turn your mods on and off and choose their order.",
+        icon_path: "ui/quick-panel/icons/mods.png",
+        action: QuickPanelAction::Mods,
     },
     QuickPanelItem {
         label: "Options",
@@ -176,6 +183,14 @@ fn open_external_target(target: &str) {
     let _ = Command::new("cmd")
         .args(["/C", "start", "", target])
         .spawn();
+}
+
+/// Opens the folder where mods are installed, creating it when there is none.
+pub(crate) fn open_mods_folder(dir: &std::path::Path) {
+    if let Err(err) = std::fs::create_dir_all(dir) {
+        warn!("cannot create {}: {err}", dir.display());
+    }
+    open_external_target(&dir.to_string_lossy());
 }
 
 fn open_crash_logs_folder() {
@@ -798,6 +813,7 @@ fn tick_quick_panel_system(
     mut main_menu: Option<ResMut<MainMenuState>>,
     mut qp: ResMut<QuickPanelState>,
     freeplay: Option<Res<crate::ui::freeplay::FreeplayModel>>,
+    mut fade: Option<ResMut<crate::ui::screen_fade::ScreenFade>>,
 ) {
     let dt = time.delta_secs().min(0.1);
     let in_menu = app_scene.current == ActiveScene::MainMenu;
@@ -818,7 +834,11 @@ fn tick_quick_panel_system(
                 || m.confirming()
                 || m.freeplay_busy
                 || m.freeplay_back_requested
-                || m.sub_screen == MainMenuSubScreen::CharacterSelect
+                || matches!(
+                    m.sub_screen,
+                    MainMenuSubScreen::CharacterSelect | MainMenuSubScreen::Mods
+                )
+                || m.pending_sub_screen.is_some()
                 || m.rebinding_key.is_some()
                 || m.rebinding_mod_key.is_some())
         })
@@ -887,6 +907,12 @@ fn tick_quick_panel_system(
                         if let Some(ref mut mm) = main_menu {
                             mm.sub_screen = MainMenuSubScreen::FreeplaySelect;
                             mm.overlay_dirty = true;
+                        }
+                    }
+                    QuickPanelAction::Mods => {
+                        qp.open = false;
+                        if let Some(ref mut mm) = main_menu {
+                            fade_to_sub_screen(mm, fade.as_deref_mut(), MainMenuSubScreen::Mods);
                         }
                     }
                     QuickPanelAction::Options => {
@@ -1041,10 +1067,12 @@ fn sync_quick_panel_visuals(
 
     for mut vis in &mut tab_node_q {
         // The panel does not open over the character select or on the way there and back.
-        let usable = main_menu
-            .as_deref()
-            .is_none_or(|m| m.sub_screen != MainMenuSubScreen::CharacterSelect)
-            && char_select_veil.as_deref().is_none_or(|v| !v.is_active());
+        let usable = main_menu.as_deref().is_none_or(|m| {
+            !matches!(
+                m.sub_screen,
+                MainMenuSubScreen::CharacterSelect | MainMenuSubScreen::Mods
+            )
+        }) && char_select_veil.as_deref().is_none_or(|v| !v.is_active());
         *vis = if in_menu && usable {
             Visibility::Visible
         } else {

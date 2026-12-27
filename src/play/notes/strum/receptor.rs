@@ -51,6 +51,15 @@ pub struct ArrowFadeTween {
     pub ease: EaseKind,
 }
 
+/// What scripts changed on a receptor (`lane_pos`, `set_strum_alpha`, ...).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReceptorMods {
+    offset: [f32; 2],
+    scale: [f32; 2],
+    angle_deg: f32,
+    alpha: f32,
+}
+
 #[derive(Debug, Clone)]
 pub struct ReceptorState {
     pub is_player: bool,
@@ -90,6 +99,22 @@ impl ReceptorState {
         self.mod_scale = [1.0, 1.0];
         self.mod_angle_deg = 0.0;
         self.mod_alpha = 1.0;
+    }
+
+    pub fn mods(&self) -> ReceptorMods {
+        ReceptorMods {
+            offset: self.mod_offset,
+            scale: self.mod_scale,
+            angle_deg: self.mod_angle_deg,
+            alpha: self.mod_alpha,
+        }
+    }
+
+    pub fn set_mods(&mut self, mods: ReceptorMods) {
+        self.mod_offset = mods.offset;
+        self.mod_scale = mods.scale;
+        self.mod_angle_deg = mods.angle_deg;
+        self.mod_alpha = mods.alpha;
     }
 
     pub fn play_static(&mut self) {

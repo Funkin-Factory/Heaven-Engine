@@ -16,7 +16,7 @@ use crate::play::stage::schema::StageCharacterSlot;
 use crate::play::types::PlayStateParams;
 use crate::scripting::api::{ScriptCommand, ScriptStateSnapshot};
 use crate::scripting::events::{HookKind, ScriptEvent};
-use crate::scripting::{ScriptHost, ScriptSource};
+use crate::scripting::{ScriptHost, ScriptSource, TweenTarget};
 use crate::ui::menu_scripts::{MenuFrame, MenuScriptLook, run_menu_hooks};
 
 fn temp_registry(tag: &str) -> (PathBuf, ModRegistry) {
@@ -1674,6 +1674,128 @@ fn hud_element_alpha_fades_and_feeds_the_snapshot() {
     // Survives a retry, like the visibility flags.
     state.reset_song();
     assert_eq!(state.snapshot_for_scripts(0.0).hud_element_alpha[2], 0.0);
+}
+
+/// Runs `hooks` like a frame of the song does and applies what the scripts did.
+fn run_hooks(
+    state: &mut PlayState,
+    host: &mut ScriptHost,
+    mods: &ModRegistry,
+    store: &mut ModStore,
+    hooks: Vec<(HookKind, ScriptEvent)>,
+    dt_s: f64,
+) {
+    let mut playlist = PlayStatePlaylist::default();
+    let cmds = state.run_script_hooks(hooks, dt_s > 0.0, dt_s, &mut playlist, host, mods, store);
+    assert!(host.runtime_errors.is_empty(), "{:?}", host.runtime_errors);
+    assert!(cmds.is_empty(), "{cmds:?}");
+}
+
+/// Opacity of the score text, the health bar and the first lane of each side.
+fn hud_look(state: &PlayState) -> [f32; 4] {
+    [
+        state.hud_element_alpha.get(HudElement::ScoreText).unwrap(),
+        state.hud_element_alpha.get(HudElement::HealthBar).unwrap(),
+        state.player_strumline.receptors[0].mod_alpha,
+        state.opponent_strumline.receptors[0].mod_alpha,
+    ]
+}
+
+#[test]
+fn a_retry_restores_the_hud_the_scripts_left_on_load_in_the_same_frame() {
+    // Hidden on load, shown while the song plays and hidden again only in `on_song_start`,
+    // like QT: Rewired's Obliterated Erect.
+    let rhai = r#"
+fn hide() {
+    for part in ["scoreText", "healthBar"] { set_hud_element_alpha(part, 0.0); }
+    set_strum_alpha("both", 0.0);
+}
+fn on_song_loaded() { hide(); lane_pos(0, 30.0, 0.0); }
+fn on_song_start() { hide(); }
+fn on_step(e) {
+    set_hud_element_alpha("scoreText", 1.0, 2.0, "linear");
+    set_hud_element_alpha("healthBar", 1.0);
+    for lane in 0..8 { tween("lane:" + lane, "alpha", 1.0, 2.0, "linear"); }
+    lane_pos(0, 90.0, 0.0);
+}
+"#;
+    let lua = r#"
+function hide()
+    for _, part in ipairs({"scoreText", "healthBar"}) do set_hud_element_alpha(part, 0.0) end
+    set_strum_alpha("both", 0.0)
+end
+function on_song_loaded() hide() lane_pos(0, 30.0, 0.0) end
+function on_song_start() hide() end
+function on_step(e)
+    set_hud_element_alpha("scoreText", 1.0, 2.0, "linear")
+    set_hud_element_alpha("healthBar", 1.0)
+    for lane = 0, 7 do tween("lane:" .. lane, "alpha", 1.0, 2.0, "linear") end
+    lane_pos(0, 90.0, 0.0)
+end
+"#;
+    for (ext, code) in [("rhai", rhai), ("lua", lua)] {
+        let (dir, mods) = temp_registry(&format!("retry-hud-{ext}"));
+        let mut store = ModStore::with_root(&dir);
+        let mut host = ScriptHost::with_registry(mods.clone());
+        host.load_source(ext, ScriptSource::inline(format!("a.{ext}"), "demo", code))
+            .unwrap();
+        let mut state = PlayState::new(PlayStateParams::default());
+        let hook = |kind: HookKind| vec![(kind.clone(), ScriptEvent::new(kind))];
+
+        let loaded = hook(HookKind::SongLoaded);
+        run_hooks(&mut state, &mut host, &mods, &mut store, loaded, 0.0);
+        state.remember_loaded_hud();
+        assert_eq!(hud_look(&state), [0.0; 4], "{ext}");
+
+        // Half way through the fade in.
+        state.phase = crate::play::types::PlayPhase::Playing;
+        let step = hook(HookKind::StepHit);
+        run_hooks(&mut state, &mut host, &mods, &mut store, step, 0.0);
+        run_hooks(&mut state, &mut host, &mods, &mut store, Vec::new(), 1.0);
+        state.hud_element_alpha.update(1.0);
+        let look = hud_look(&state);
+        assert!(look.iter().all(|a| *a > 0.4), "{ext}: {look:?}");
+
+        // Everything is hidden at once, before any hook, and no old fade brings it back.
+        host.cancel_hud_tweens();
+        state.reset_song();
+        assert_eq!(hud_look(&state), [0.0; 4], "{ext}");
+        assert_eq!(
+            state.player_strumline.receptors[0].mod_offset[0], 30.0,
+            "{ext}"
+        );
+        state.pending_hooks.clear();
+        for _ in 0..10 {
+            state.hud_element_alpha.update(0.05);
+            run_hooks(&mut state, &mut host, &mods, &mut store, Vec::new(), 0.05);
+            assert_eq!(hud_look(&state), [0.0; 4], "{ext}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_retry_only_cancels_the_tweens_of_what_it_resets_on_the_hud() {
+    let code = r#"
+fn on_create() {
+    tween("lane:2", "alpha", 0.0, 5.0, "linear");
+    tween("cam", "hud_x", 100.0, 5.0, "linear");
+    tween("cam", "default_hud_zoom", 2.0, 5.0, "linear");
+    tween("myProp", "alpha", 0.0, 5.0, "linear");
+}
+"#;
+    let (dir, mods) = temp_registry("retry-tweens");
+    let mut store = ModStore::with_root(&dir);
+    let mut host = ScriptHost::with_registry(mods.clone());
+    host.load_source("rhai", ScriptSource::inline("a.rhai", "demo", code))
+        .unwrap();
+    let mut state = PlayState::new(PlayStateParams::default());
+    let create = vec![(HookKind::Create, ScriptEvent::new(HookKind::Create))];
+    run_hooks(&mut state, &mut host, &mods, &mut store, create, 0.0);
+    assert_eq!(host.tweens.len(), 4);
+    host.cancel_hud_tweens();
+    let left: Vec<_> = host.tweens.iter().map(|t| t.target.clone()).collect();
+    assert_eq!(left, [TweenTarget::Prop("myProp".to_string())]);
 }
 
 #[test]

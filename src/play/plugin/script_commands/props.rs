@@ -5,7 +5,7 @@ use bevy::prelude::*;
 
 use crate::animations::animate_atlas::AnimateAtlas;
 use crate::animations::atlas_composite::{
-    build_composite_clip, compute_atlas_whole_bounds, sample_default_composite_clip,
+    build_composite_clip, flixel_whole_bounds, sample_default_composite_clip,
 };
 use crate::animations::{
     AnimationController, AtlasSettings, BaseAnimationData, Bopper, SparrowAtlas,
@@ -1175,7 +1175,7 @@ fn spawn_animated_script_prop(
                 .values()
                 .next()
                 .map(|c| (c.bounds_min, c.bounds_size))
-                .unwrap_or_else(|| compute_atlas_whole_bounds(&atlas, &indices));
+                .unwrap_or_else(|| flixel_whole_bounds(&atlas));
             let mut piece_entities = Vec::with_capacity(max_pieces);
             for i in 0..max_pieces {
                 let mut pe = commands.spawn((

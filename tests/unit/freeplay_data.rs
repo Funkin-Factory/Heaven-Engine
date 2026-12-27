@@ -403,3 +403,34 @@ fn alternate_instrumentals_come_from_the_meta_and_replace_the_chart_own() {
     assert_eq!(audio.instrumental["inst"].file, "Inst-legacy.ogg");
     assert_eq!(audio.instrumental["inst"].offset_ms, 12.0);
 }
+
+/// A mod adds its own Pico to the base game's with a `_merge` file (QT: Rewired's `pico-qt`):
+/// without it Pico did not list that mod's Pico Mix.
+#[test]
+fn a_mod_can_merge_owned_characters_into_a_playable_character() {
+    let root = std::env::temp_dir().join(format!("heaven-merge-playable-{}", std::process::id()));
+    let merge_dir = root.join("mix/_merge/gameplay/playable-characters/pico");
+    std::fs::create_dir_all(&merge_dir).unwrap();
+    std::fs::write(
+        root.join("mix/mod.toml"),
+        "id = \"mix\"\ntitle = \"Mix\"\nversion = \"1.0.0\"\napi_version = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        merge_dir.join("pico.json"),
+        r#"{"ownedChars": ["pico-mix"]}"#,
+    )
+    .unwrap();
+    let assets_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let playables = PlayableCharacters::load(&ModRegistry::discover(assets_dir, root.clone()));
+    std::fs::remove_dir_all(&root).unwrap();
+
+    let pico = playables.get("pico").expect("pico");
+    assert!(playables.shows(pico, "pico-mix"));
+    assert!(
+        playables.shows(pico, "pico-playable"),
+        "keeps the base ones"
+    );
+    let bf = playables.get("bf").expect("bf");
+    assert!(!playables.shows(bf, "pico-mix"), "owned by Pico now");
+}

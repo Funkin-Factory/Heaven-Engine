@@ -6,7 +6,9 @@ use bevy::prelude::*;
 
 use crate::input::Controls;
 
-use components::{BAR_COUNT, TRAY_HIDDEN_Y_FLX, TRAY_HIDE_DELAY_S, TRAY_SHOWN_Y_FLX};
+use components::{
+    BAR_COUNT, TRAY_HIDDEN_Y_FLX, TRAY_HIDE_DELAY_S, TRAY_SHOWN_Y_FLX, TRAY_WORLD_HEIGHT,
+};
 pub use components::{SelfManagedVolume, SoundTrayOverlayCamera};
 use persistence::{load_sound_preferences, snap_volume};
 
@@ -78,6 +80,40 @@ impl SoundTrayState {
         self.lerp_y_pos = TRAY_SHOWN_Y_FLX;
         self.visible = true;
         self.alpha_target = 1.0;
+    }
+
+    /// Whether the tray is drawn, sliding in or out included.
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    /// Counts down to hiding the tray and slides it by `elapsed_s` seconds. It hides at any
+    /// volume; V-Slice keeps it on screen while the game is silent.
+    pub fn advance(&mut self, elapsed_s: f32) {
+        if self.timer_s > 0.0 {
+            self.timer_s -= elapsed_s;
+            if self.timer_s <= 0.0 {
+                self.timer_s = 0.0;
+                self.lerp_y_pos = TRAY_HIDDEN_Y_FLX;
+                self.alpha_target = 0.0;
+            }
+        } else if self.current_y <= -TRAY_WORLD_HEIGHT {
+            self.visible = false;
+        }
+        self.current_y = systems::smooth_lerp_precision(
+            self.current_y,
+            self.lerp_y_pos,
+            elapsed_s,
+            components::LERP_Y_DURATION_S,
+            components::LERP_PRECISION,
+        );
+        self.current_alpha = systems::smooth_lerp_precision(
+            self.current_alpha,
+            self.alpha_target,
+            elapsed_s,
+            components::LERP_ALPHA_DURATION_S,
+            components::LERP_PRECISION,
+        );
     }
 }
 

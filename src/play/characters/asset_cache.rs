@@ -380,27 +380,61 @@ fn ensure_ext_str(rel: &str, ext: &str) -> String {
     }
 }
 
+/// The Animate atlases of a character in the order V-Slice merges them: its own, then the ones
+/// its animations name.
+pub(super) fn character_atlas_paths<'a>(
+    default_asset: &'a str,
+    animations: &'a [BaseAnimationData],
+) -> Vec<&'a str> {
+    let mut paths = vec![default_asset];
+    for anim in animations {
+        if let Some(path) = anim.asset_path.as_deref()
+            && !anim.render_type.eq_ignore_ascii_case("sparrow")
+            && !paths.contains(&path)
+        {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+/// Adds `anim` from the atlas `rel_path`. When that atlas lacks its frame label, the first of
+/// `other_atlases` that has it is used, as flixel-animate searches the timelines of every atlas
+/// merged into the sprite.
+#[allow(clippy::too_many_arguments)] // loader plumbing shared with the other render types
 pub(super) fn load_composite_anim(
     ctx: &CharAssetCtx<'_>,
     rel_path: &str,
+    other_atlases: &[&str],
     anim: &BaseAnimationData,
     layouts: &mut Assets<TextureAtlasLayout>,
     images: &mut Assets<Image>,
     caches: &mut CharLoadCaches,
     target: &mut AnimLoadTarget<'_>,
 ) {
-    let Some((src_i, atlas, indices)) =
-        get_or_load_animate(ctx, rel_path, layouts, images, target.sources, caches)
+    let Some(own) = get_or_load_animate(ctx, rel_path, layouts, images, target.sources, caches)
     else {
         return;
     };
-    if character_frame_label_missing(&atlas, anim) {
+    let found = if character_frame_label_missing(&own.1, anim) {
+        other_atlases
+            .iter()
+            .filter(|path| **path != rel_path)
+            .find_map(|path| {
+                get_or_load_animate(ctx, path, layouts, images, target.sources, caches)
+                    .filter(|(_, atlas, _)| !character_frame_label_missing(atlas, anim))
+            })
+    } else {
+        Some(own)
+    };
+    let Some((src_i, atlas, indices)) = found else {
         warn!(
-            "character animation '{}': no frame label '{}' in {rel_path}; it is not added",
+            "character animation '{}': no frame label '{}' in {rel_path} or the character's \
+             other atlases; it is not added",
             anim.name, anim.prefix
         );
         return;
-    }
+    };
     let Some(clip) = build_composite_clip(&atlas, &indices, anim) else {
         return;
     };

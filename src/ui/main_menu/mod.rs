@@ -32,6 +32,7 @@ mod screen;
 pub use freeplay_confirm::InstrumentalSelect;
 pub(crate) use levels::*;
 pub(crate) use options::*;
+pub(crate) use screen::FREAKY_MENU_PATH;
 use screen::*;
 
 pub(crate) const SCROLL_SFX_PATH: &str = "ui/main-menu/scroll-menu.ogg";
@@ -50,6 +51,8 @@ pub enum MainMenuSubScreen {
     Credits,
     /// Drawn and driven by `ui::char_select`; opened from the V-Slice Freeplay.
     CharacterSelect,
+    /// Drawn and driven by `ui::mod_menu`.
+    Mods,
 }
 
 /// Seconds the selected Story Mode week flashes before the song starts.
@@ -414,7 +417,7 @@ pub(crate) struct MainMenuScriptParams<'w> {
 }
 
 /// Opens `target` behind the black wipe, or at once when there is none.
-fn fade_to_sub_screen(
+pub(crate) fn fade_to_sub_screen(
     menu: &mut MainMenuState,
     fade: Option<&mut super::screen_fade::ScreenFade>,
     target: MainMenuSubScreen,
@@ -1051,6 +1054,13 @@ pub fn tick_main_menu_system(
                 menu.sub_screen = MainMenuSubScreen::ControllerSetup;
                 menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, CONFIRM_SFX_PATH, 0.7);
+            } else if accept_hit && action == Some(OptionsAction::ModMenu) {
+                fade_to_sub_screen(
+                    &mut menu,
+                    scripts.fade.as_deref_mut(),
+                    MainMenuSubScreen::Mods,
+                );
+                play_menu_sfx(&mut commands, &mods, &asset_server, CONFIRM_SFX_PATH, 0.7);
             } else if left_hit || right_hit || accept_hit {
                 let dir = if left_hit { -1 } else { 1 };
                 if let Some(action) = &action {
@@ -1070,6 +1080,8 @@ pub fn tick_main_menu_system(
         MainMenuSubScreen::ControllerSetup => {}
         // Reads its own keys (`ui::char_select`).
         MainMenuSubScreen::CharacterSelect => {}
+        // Also reads its own (`ui::mod_menu`).
+        MainMenuSubScreen::Mods => {}
         MainMenuSubScreen::Credits => {
             if back_hit || accept_hit {
                 menu.sub_screen = MainMenuSubScreen::Root;

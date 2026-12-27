@@ -69,7 +69,7 @@ Read by `build.rs` when the engine is compiled, not when it runs.
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `HEAVEN_BUILD_ID` | UTC date and time of the build | Build id shown in the main menu watermark (`Prototype <id>`), used as is. Generated as `YYYYMMDD.SSSSS`: the date, then the seconds since midnight (`hh*3600 + mm*60 + ss`) in upper-case hexadecimal, e.g. `20261216.0A8C0` for 12:00:00. |
+| `HEAVEN_BUILD_ID` | UTC date and time of the build | Build id shown in the main menu watermark (`v<version> (<id>)`), used as is. Generated as `YYYYMMDD.SSSSS`: the date, then the seconds since midnight (`hh*3600 + mm*60 + ss`) in upper-case hexadecimal, e.g. `20261216.0A8C0` for 12:00:00. |
 | `SOURCE_DATE_EPOCH` | | Standard reproducible-build timestamp (seconds since the Unix epoch); the build id is made from it when `HEAVEN_BUILD_ID` is not set. |
 
 ## Examples

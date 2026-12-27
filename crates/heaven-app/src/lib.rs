@@ -253,7 +253,8 @@ pub fn build_app(config: WindowConfig) -> App {
     }
 
     if !config.vsync {
-        // Keep the event loop running continuously even when unfocused so FPS stays uncapped.
+        // Keep the event loop running continuously even when unfocused; the game's frame
+        // limiter paces it instead.
         app.insert_resource(WinitSettings::continuous());
     }
 

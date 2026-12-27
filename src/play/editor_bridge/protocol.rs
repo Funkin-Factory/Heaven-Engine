@@ -103,7 +103,7 @@ pub enum EditorRequest {
         screen: Option<String>,
     },
     /// Title or main menu only: opens a menu screen (`title`, `root`, `story`, `freeplay`,
-    /// `options`, `credits`, `character_select`). From the title screen `root`/`story`/`freeplay` transitions to the
+    /// `options`, `credits`, `character_select`, `mods`). From the title screen `root`/`story`/`freeplay` transitions to the
     /// main menu; from the main menu `title` transitions back to the title screen.
     OpenMenu {
         screen: String,

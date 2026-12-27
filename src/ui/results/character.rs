@@ -65,6 +65,8 @@ pub(crate) struct ClipPlayer {
     hold_at_end: bool,
     /// `(start, end)`: past `end` the clip jumps back to `start` (a DJ's fist pump intro).
     segment: Option<(usize, usize)>,
+    /// The clip that reached its end during the last [`Self::advance`].
+    ended: Option<String>,
 }
 
 impl ClipPlayer {
@@ -77,7 +79,13 @@ impl ClipPlayer {
             held: false,
             hold_at_end: false,
             segment: None,
+            ended: None,
         }
+    }
+
+    /// The clip that reached its end during the last [`Self::advance`]: `onLoop` and `onFinish`.
+    pub(crate) fn ended(&self) -> Option<&str> {
+        self.ended.as_deref()
     }
 
     /// Stays on the clip's last frame, whatever the animation's `on_finish`.
@@ -93,6 +101,7 @@ impl ClipPlayer {
         on_finish: &OnFinish,
         len_of: impl Fn(&str) -> usize,
     ) {
+        self.ended = None;
         if self.held {
             return;
         }
@@ -110,6 +119,7 @@ impl ClipPlayer {
                 }
                 continue;
             }
+            self.ended = Some(self.clip.clone());
             if self.looped {
                 self.frame = 0;
                 continue;
@@ -143,9 +153,16 @@ pub(crate) struct LoadedAtlas {
     atlas: AnimateAtlas,
     clips: HashMap<String, CompositeClip>,
     bounds: ([f32; 2], [f32; 2]),
+    symbol_labels: HashMap<String, usize>,
 }
 
 impl LoadedAtlas {
+    /// See [`CharacterAnim::symbol_label_frame`] (tests).
+    #[cfg(test)]
+    pub(crate) fn symbol_labels(&self) -> &HashMap<String, usize> {
+        &self.symbol_labels
+    }
+
     /// `(min, size)` the pieces are placed against (tests).
     #[cfg(test)]
     pub(crate) fn bounds(&self) -> ([f32; 2], [f32; 2]) {
@@ -191,11 +208,26 @@ pub(crate) fn load_atlas(
             clips.insert(label, clip);
         }
     }
+    let symbol_labels = symbol_labels(&atlas);
     Some(LoadedAtlas {
         atlas,
         clips,
         bounds,
+        symbol_labels,
     })
+}
+
+/// First frame of every frame label inside the atlas's symbols (not the main timeline).
+fn symbol_labels(atlas: &AnimateAtlas) -> HashMap<String, usize> {
+    let mut labels = HashMap::new();
+    for frame in atlas.symbols.values().flatten().flat_map(|l| &l.frames) {
+        if let Some(name) = frame.name.as_deref().map(str::trim)
+            && !name.is_empty()
+        {
+            labels.entry(name.to_string()).or_insert(frame.index);
+        }
+    }
+    labels
 }
 
 /// The original game's `scaleElement`: grows the first element of each listed symbol and
@@ -249,7 +281,8 @@ enum Body {
         textures: Vec<(Handle<Image>, Handle<TextureAtlasLayout>)>,
         pieces: Vec<Entity>,
         fps: f32,
-        player: Option<ClipPlayer>,
+        player: Option<Box<ClipPlayer>>,
+        symbol_labels: HashMap<String, usize>,
     },
     Sparrow {
         entity: Entity,
@@ -288,6 +321,36 @@ impl CharacterAnim {
         }
     }
 
+    /// Frame of the clip playing now.
+    pub(crate) fn current_frame(&self) -> Option<usize> {
+        match &self.body {
+            Body::Atlas {
+                player: Some(player),
+                ..
+            } => Some(player.frame),
+            _ => None,
+        }
+    }
+
+    /// Frame label that ended (or looped) in the last [`Self::update`].
+    pub(crate) fn ended_clip(&self) -> Option<&str> {
+        match &self.body {
+            Body::Atlas {
+                player: Some(player),
+                ..
+            } => player.ended(),
+            _ => None,
+        }
+    }
+
+    /// Frame of the label `label` inside one of the atlas's symbols; `None` until it loads.
+    pub(crate) fn symbol_label_frame(&self, label: &str) -> Option<usize> {
+        match &self.body {
+            Body::Atlas { symbol_labels, .. } => symbol_labels.get(label).copied(),
+            _ => None,
+        }
+    }
+
     /// Plays frame label `clip` from `frame`; with `segment`, frames past its end jump back to
     /// its start (`BaseFreeplayDJ.onAnimationFrame`). When the clip ends, the animation's
     /// `on_finish` applies. Does nothing until the atlas has loaded or without that label.
@@ -299,7 +362,7 @@ impl CharacterAnim {
             let mut next = ClipPlayer::new(clip);
             next.frame = frame.min(len - 1);
             next.segment = segment;
-            *player = Some(next);
+            *player = Some(Box::new(next));
             self.started = true;
         }
     }
@@ -433,7 +496,7 @@ impl CharacterAnim {
                     } else {
                         MAIN_CLIP
                     };
-                    *player = Some(ClipPlayer::new(clip));
+                    *player = Some(Box::new(ClipPlayer::new(clip)));
                     return sound;
                 }
                 Body::Sparrow { entity, .. } => {
@@ -541,6 +604,7 @@ impl CharacterAnim {
             pieces,
             fps,
             player: None,
+            symbol_labels: loaded.symbol_labels,
         };
     }
 

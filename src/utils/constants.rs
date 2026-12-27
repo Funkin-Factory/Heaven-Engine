@@ -34,10 +34,14 @@ pub const HEALTH_BAR_WIDTH: f32 = 601.0;
 pub const HEALTH_BAR_HEIGHT: f32 = 19.0;
 
 pub const FONT_VCR_OSD_MONO: &str = "ui/fonts/VCR OSD Mono.ttf";
-pub const SCORE_TEXT_FONT_SIZE: f32 = 20.0;
-/// Outline width of the score text: Flixel's default border (1 px) at V-Slice's 16 px size,
-/// scaled to [`SCORE_TEXT_FONT_SIZE`].
-pub const SCORE_TEXT_OUTLINE_PX: f32 = 1.25;
+/// Bitmap font of the score and botplay texts (`.fnt` and `.png`), as in V-Slice.
+pub const FONT_VCR_BITMAP: &str = "ui/fonts/vcr-bmp";
+/// Size of [`FONT_VCR_BITMAP`]; the TTF drawn when the bitmap font cannot be used matches it.
+pub const SCORE_TEXT_FONT_SIZE: f32 = 16.0;
+/// V-Slice's `scoreText.letterSpacing`.
+pub const SCORE_TEXT_LETTER_SPACING_PX: f32 = -1.0;
+/// Outline width of the score text: Flixel's default border. A fraction of a pixel would blur it.
+pub const SCORE_TEXT_OUTLINE_PX: f32 = 1.0;
 pub const SCORE_TEXT_X_OFFSET: f32 = 190.0;
 pub const SCORE_TEXT_Y_OFFSET: f32 = 30.0;
 pub const SCORE_TEXT_Z: f32 = 10.8;

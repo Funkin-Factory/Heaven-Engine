@@ -409,14 +409,15 @@ pub fn music_files(music_dir: &str) -> (String, String) {
     )
 }
 
-/// Reads `gameplay/playable-characters/<id>/<id>.json`.
+/// Reads `gameplay/playable-characters/<id>/<id>.json` with the mods' `_merge` files applied, which
+/// is how a mod adds its characters to `ownedChars` without replacing the whole file.
 pub fn load_playable_character(mods: &ModRegistry, id: &str) -> Option<PlayableCharacterData> {
     let id = id.trim();
     if id.is_empty() || id.contains(['/', '\\']) || id.contains("..") {
         return None;
     }
     let raw = mods
-        .read_to_string(&format!("{PLAYABLE_CHARACTERS_DIR}/{id}/{id}.json"))
+        .read_to_string_merged(&format!("{PLAYABLE_CHARACTERS_DIR}/{id}/{id}.json"))
         .ok()?;
     match serde_json::from_str(raw.trim_start_matches('\u{feff}')) {
         Ok(data) => Some(data),

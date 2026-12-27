@@ -78,16 +78,16 @@ pub(super) fn tick_char_select_system(
 }
 
 /// Keys of one frame.
-struct Input {
+pub(crate) struct Input {
     /// Up, down, left, right.
-    just: [bool; 4],
-    held: [bool; 4],
-    accept: bool,
-    back: bool,
+    pub(crate) just: [bool; 4],
+    pub(crate) held: [bool; 4],
+    pub(crate) accept: bool,
+    pub(crate) back: bool,
 }
 
 impl Input {
-    fn read(keys: &ButtonInput<KeyCode>, controls: &Controls, blocked: bool) -> Self {
+    pub(crate) fn read(keys: &ButtonInput<KeyCode>, controls: &Controls, blocked: bool) -> Self {
         if blocked {
             return Self {
                 just: [false; 4],

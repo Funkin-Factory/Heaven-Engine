@@ -1,5 +1,7 @@
+pub mod bitmap_font;
 pub(crate) mod char_select;
 pub mod controller_setup;
+pub mod crisp_text;
 pub mod freeplay;
 pub mod freeplay_data;
 pub mod freeplay_menu;
@@ -9,6 +11,7 @@ pub mod loading;
 pub mod main_menu;
 pub mod menu_scripts;
 pub mod menu_shared;
+pub(crate) mod mod_menu;
 pub mod options_menu;
 pub mod quick_panel;
 pub mod results;

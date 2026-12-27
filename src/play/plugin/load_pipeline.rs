@@ -249,6 +249,7 @@ pub(crate) fn step_play_load_pipeline(
                     pipeline.step = PlayLoadStep::Idle;
                     state.shader_warmup = false;
                     loading_screen.hide();
+                    state.remember_loaded_hud();
                     state.start_countdown();
                     audio_res.sync.was_countdown = true;
                     audio_res.sync.was_paused = false;
@@ -747,6 +748,7 @@ fn finish_or_poll_all(
             pipeline.step = PlayLoadStep::HoldComplete(0.35);
         } else {
             pipeline.step = PlayLoadStep::Idle;
+            state.remember_loaded_hud();
             state.start_countdown();
             audio_res.sync.was_countdown = true;
             audio_res.sync.was_paused = false;

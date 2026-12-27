@@ -5,9 +5,11 @@ use bevy::prelude::*;
 use crate::mods::{ModRegistry, ModStore};
 use crate::scripting::{HookKind, ScriptCommand, ScriptEvent, ScriptHost, ScriptValue};
 use crate::ui::LoadingScreenState;
+use crate::ui::bitmap_font::BitmapFontText;
 use crate::utils::constants::{
-    FONT_VCR_OSD_MONO, HEALTH_BAR_WIDTH, SCORE_TEXT_FONT_SIZE, SCORE_TEXT_OUTLINE_PX,
-    SCORE_TEXT_X_OFFSET, SCORE_TEXT_Y_OFFSET, SCORE_TEXT_Z, SCREEN_HEIGHT, SCREEN_WIDTH,
+    FONT_VCR_BITMAP, FONT_VCR_OSD_MONO, HEALTH_BAR_WIDTH, SCORE_TEXT_FONT_SIZE,
+    SCORE_TEXT_LETTER_SPACING_PX, SCORE_TEXT_OUTLINE_PX, SCORE_TEXT_X_OFFSET, SCORE_TEXT_Y_OFFSET,
+    SCORE_TEXT_Z, SCREEN_HEIGHT, SCREEN_WIDTH,
 };
 
 use super::super::camera::hud::{hud_render_layer, spawn_hud_camera};
@@ -153,7 +155,14 @@ pub(super) fn ensure_play_hud_spawned(
         .resolve_asset_server_path(FONT_VCR_OSD_MONO)
         .unwrap_or_else(|| FONT_VCR_OSD_MONO.to_string());
     let score_font: Handle<Font> = asset_server.load(score_font_path);
-    commands.spawn((
+    // V-Slice draws both texts with a bitmap font, not with the TTF.
+    let bitmap_font = BitmapFontText::load(
+        mods,
+        asset_server,
+        FONT_VCR_BITMAP,
+        SCORE_TEXT_LETTER_SPACING_PX,
+    );
+    let mut score = commands.spawn((
         Text2d::new(""),
         TextFont {
             font: score_font.clone().into(),
@@ -173,8 +182,11 @@ pub(super) fn ensure_play_hud_spawned(
         hud_render_layer(),
         HudTextVisual,
     ));
+    if let Some(font) = &bitmap_font {
+        score.insert(font.clone());
+    }
 
-    commands.spawn((
+    let mut botplay = commands.spawn((
         Text2d::new(super::hud_audio::BOTPLAY_TEXT),
         TextFont {
             font: score_font.clone().into(),
@@ -195,6 +207,9 @@ pub(super) fn ensure_play_hud_spawned(
         hud_render_layer(),
         BotplayHudVisual,
     ));
+    if let Some(font) = bitmap_font {
+        botplay.insert(font);
+    }
 
     spawn_subtitle_visuals(commands, score_font);
 }

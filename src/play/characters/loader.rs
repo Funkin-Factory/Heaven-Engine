@@ -17,8 +17,8 @@ use crate::play::stage::schema::StageCharacterSlot;
 use crate::play::types::CharactersMeta;
 
 use super::asset_cache::{
-    AnimLoadTarget, CharAssetCtx, CharLoadCaches, get_or_load_animate, get_or_load_packer,
-    get_or_load_sparrow, load_composite_anim, resolve_idle_size,
+    AnimLoadTarget, CharAssetCtx, CharLoadCaches, character_atlas_paths, get_or_load_animate,
+    get_or_load_packer, get_or_load_sparrow, load_composite_anim, resolve_idle_size,
 };
 use super::behavior::{CharacterActor, ClipVisual, SheetSource};
 use super::schema::{CharacterData, CharacterRenderType, CharacterRole, is_gameover_only_anim};
@@ -133,6 +133,7 @@ fn load_character_animations(
     ctx: &CharAssetCtx<'_>,
     render_type: CharacterRenderType,
     default_asset: &str,
+    all_anims: &[BaseAnimationData],
     anims: &[BaseAnimationData],
     layouts: &mut Assets<TextureAtlasLayout>,
     images: &mut Assets<Image>,
@@ -171,7 +172,7 @@ fn load_character_animations(
             for anim in anims {
                 let sub_path = anim.asset_path.as_deref().unwrap_or(default_asset);
                 if anim.render_type.eq_ignore_ascii_case("animateatlas") {
-                    load_composite_anim(ctx, sub_path, anim, layouts, images, caches, target);
+                    load_composite_anim(ctx, sub_path, &[], anim, layouts, images, caches, target);
                 } else {
                     let resolved =
                         get_or_load_sparrow(ctx, sub_path, layouts, target.sources, caches)
@@ -200,6 +201,7 @@ fn load_character_animations(
             }
         }
         CharacterRenderType::AnimateAtlas | CharacterRenderType::MultiAnimateAtlas => {
+            let atlases = character_atlas_paths(default_asset, all_anims);
             for anim in anims {
                 let sub_path = anim.asset_path.as_deref().unwrap_or(default_asset);
                 if anim.render_type.eq_ignore_ascii_case("sparrow") {
@@ -213,7 +215,9 @@ fn load_character_animations(
                             .insert(anim.name.clone(), ClipVisual::Sheet { source_idx: src_i });
                     }
                 } else {
-                    load_composite_anim(ctx, sub_path, anim, layouts, images, caches, target);
+                    load_composite_anim(
+                        ctx, sub_path, &atlases, anim, layouts, images, caches, target,
+                    );
                 }
             }
         }
@@ -277,6 +281,7 @@ pub fn load_single_character(
             &ctx,
             data.render_type,
             &default_asset,
+            &data.animations,
             &initial_anims,
             layouts,
             images,
@@ -463,6 +468,7 @@ pub fn ensure_character_gameover_anims_loaded(
             &ctx,
             actor.data.render_type,
             &default_asset,
+            &actor.data.animations,
             &deferred,
             layouts,
             images,

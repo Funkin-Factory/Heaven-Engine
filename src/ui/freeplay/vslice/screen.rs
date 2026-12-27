@@ -623,6 +623,18 @@ pub(super) fn spawn_vslice_screen(
             .animation_prefix("confirm")
             .unwrap_or("Confirm")
             .to_string();
+        let idle = DjIdle::new(dj);
+        let extra_labels = [
+            fist.pump_label.clone(),
+            fist.loss_label.clone(),
+            view.dj_confirm_label.clone(),
+            dj.animation_prefix("charSelect")
+                .unwrap_or_default()
+                .to_string(),
+        ]
+        .into_iter()
+        .chain(idle.labels())
+        .collect();
         let dj_anim = CharacterAnim::with_labels(
             commands,
             &assets.mods,
@@ -630,19 +642,13 @@ pub(super) fn spawn_vslice_screen(
             &mut assets.layouts,
             anim_data,
             start_label.to_string(),
-            vec![
-                fist.pump_label.clone(),
-                fist.loss_label.clone(),
-                view.dj_confirm_label.clone(),
-                dj.animation_prefix("charSelect")
-                    .unwrap_or_default()
-                    .to_string(),
-            ],
+            extra_labels,
             0.0,
             Z_DJ,
         );
         view.dj_anim = Some(dj_anim);
         view.dj_fist = Some(fist);
+        view.dj_idle = Some((idle, DjTv::new(asset_path)));
     }
 
     // Score display with digital numbers (Sparrow sheet from FreeplayStyleData).

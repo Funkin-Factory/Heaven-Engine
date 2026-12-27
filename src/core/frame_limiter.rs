@@ -12,16 +12,25 @@
 //! rate on high-refresh displays). While the play scene is paused, `sync_pause_power_mode`
 //! switches winit to reactive low power; those frames are already longer than the target,
 //! so the limiter finds its deadline in the past and does not wait.
+//!
+//! While no window has the focus, a lower background cap also applies, even with the frame
+//! rate unlocked. Focus stands in for "minimized", which not every platform reports.
 
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 
 use crate::core::preferences::UserPreferences;
+use crate::ui::menu_shared::{ActiveScene, AppScene};
 
 /// Lowest / highest accepted `framerate` preference (same range as the options menu).
 pub(crate) const MIN_CAPPED_FPS: u32 = 30;
 pub(crate) const MAX_CAPPED_FPS: u32 = 500;
+
+/// Unfocused caps. A song keeps the higher one: its window may still be in view, and notes
+/// and scripts advance once per frame.
+pub(crate) const BACKGROUND_MENU_FPS: u32 = 30;
+pub(crate) const BACKGROUND_PLAY_FPS: u32 = 60;
 
 /// Time before the deadline at which the limiter stops sleeping and spins. OS sleeps
 /// overshoot by tens of microseconds on Linux/macOS and up to ~1 ms on Windows.
@@ -30,11 +39,19 @@ const SPIN_MARGIN: Duration = Duration::from_micros(1500);
 #[cfg(not(windows))]
 const SPIN_MARGIN: Duration = Duration::from_micros(400);
 
-pub struct FrameLimiterPlugin;
+pub struct FrameLimiterPlugin {
+    /// Lower the frame rate while unfocused. Off for runs driven from outside the window
+    /// (frame capture, editor bridge).
+    pub background_cap: bool,
+}
+
+#[derive(Resource)]
+struct BackgroundCapEnabled(bool);
 
 impl Plugin for FrameLimiterPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Last, limit_frame_rate);
+        app.insert_resource(BackgroundCapEnabled(self.background_cap))
+            .add_systems(Last, limit_frame_rate);
     }
 }
 
@@ -46,6 +63,21 @@ pub(crate) fn frame_cap_duration(framerate: u32, unlocked: bool) -> Option<Durat
     }
     let fps = framerate.clamp(MIN_CAPPED_FPS, MAX_CAPPED_FPS);
     Some(Duration::from_nanos(1_000_000_000 / u64::from(fps)))
+}
+
+/// Target frame duration while unfocused: the user's cap, or the background cap of the
+/// scene when that is slower.
+pub(crate) fn background_frame_duration(
+    user_cap: Option<Duration>,
+    scene: ActiveScene,
+) -> Duration {
+    let fps = if scene == ActiveScene::Play {
+        BACKGROUND_PLAY_FPS
+    } else {
+        BACKGROUND_MENU_FPS
+    };
+    let background = Duration::from_nanos(1_000_000_000 / u64::from(fps));
+    user_cap.map_or(background, |cap| cap.max(background))
 }
 
 /// Fixed-cadence frame pacer. Each frame ends at `previous frame start + target`; the
@@ -105,7 +137,11 @@ pub(crate) fn wait_until(deadline: Instant) {
 
 fn limit_frame_rate(
     preferences: Option<Res<UserPreferences>>,
+    background_cap: Res<BackgroundCapEnabled>,
+    app_scene: Option<Res<AppScene>>,
+    windows: Query<&Window>,
     mut revision: Local<Option<u64>>,
+    mut user_cap: Local<Option<Duration>>,
     mut pacer: Local<FramePacer>,
 ) {
     let Some(preferences) = preferences else {
@@ -115,8 +151,16 @@ fn limit_frame_rate(
     if *revision != Some(current) {
         *revision = Some(current);
         let snap = preferences.snapshot();
-        pacer.set_target(frame_cap_duration(snap.framerate, snap.unlocked_framerate));
+        *user_cap = frame_cap_duration(snap.framerate, snap.unlocked_framerate);
     }
+    let unfocused = !windows.is_empty() && windows.iter().all(|window| !window.focused);
+    let target = match app_scene {
+        Some(scene) if background_cap.0 && unfocused => {
+            Some(background_frame_duration(*user_cap, scene.current))
+        }
+        _ => *user_cap,
+    };
+    pacer.set_target(target);
     if let Some(deadline) = pacer.deadline(Instant::now()) {
         wait_until(deadline);
     }

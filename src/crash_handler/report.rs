@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const ENGINE_NAME: &str = "Heaven Engine";
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const BUG_REPORT_URL: &str = "https://github.com/nasencs/Heaven-Engine/issues/new";
+pub const BUG_REPORT_URL: &str = "https://github.com/Funkin-Factory/Heaven-Engine/issues/new";
 
 #[derive(Debug, Clone)]
 pub struct CrashContext {

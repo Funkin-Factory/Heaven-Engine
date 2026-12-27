@@ -3,13 +3,15 @@
 //! Bevy 0.20 only draws a single offset shadow under `Text2d`, so the outline is drawn the way
 //! Flixel does it: copies of the text in the border colour, one per direction around the
 //! original, rendered just below it. The copies are child entities that follow the parent's
-//! string, font, layout, wrap bounds, anchor, render layers and alpha. `TextSpan` children of the
+//! string, font (also a bitmap font), layout, wrap bounds, anchor, render layers and alpha. `TextSpan` children of the
 //! text (coloured parts) are mirrored as spans of every copy, so the outline covers them too.
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use bevy::text::TextBounds;
+
+use super::bitmap_font::BitmapFontText;
 
 /// Draws an outline of `width_px` pixels in `color` around a `Text2d`. The outline's alpha is
 /// multiplied by the text colour's alpha, so fading the text fades the outline with it.
@@ -112,10 +114,21 @@ fn source_spans(
 /// Spawns the copies for texts that just got a [`TextOutline`].
 pub fn spawn_text_outline_copies(
     mut commands: Commands,
-    added: Query<(Entity, &TextOutline, OutlineSource, Option<&Children>), Added<TextOutline>>,
+    added: Query<
+        (
+            Entity,
+            &TextOutline,
+            OutlineSource,
+            Option<&Children>,
+            Option<&BitmapFontText>,
+        ),
+        Added<TextOutline>,
+    >,
     spans: SourceSpans,
 ) {
-    for (entity, outline, (text, font, color, layout, anchor, layers, bounds), children) in &added {
+    for (entity, outline, (text, font, color, layout, anchor, layers, bounds), children, bitmap) in
+        &added
+    {
         let copy_color = outline_copy_color(outline, color.0);
         let source_spans = source_spans(children, &spans);
         for (dir, offset) in OUTLINE_DIRECTIONS.iter().enumerate() {
@@ -133,6 +146,9 @@ pub fn spawn_text_outline_copies(
             ));
             if let Some(layers) = layers {
                 copy.insert(layers.clone());
+            }
+            if let Some(bitmap) = bitmap {
+                copy.insert(bitmap.clone());
             }
             copy.with_children(|copy_spans| {
                 for (index, (span_text, span_font, span_color)) in source_spans.iter().enumerate() {

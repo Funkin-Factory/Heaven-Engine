@@ -6,6 +6,7 @@
 
 use serde::Serialize;
 
+use crate::play::notes::strum::ReceptorMods;
 use crate::play::types::LinearTween;
 use crate::utils::easing::EaseKind;
 
@@ -127,8 +128,8 @@ impl HudElementVisibility {
 }
 
 /// Script opacity of each HUD element except the popups (`set_hud_element_alpha`), multiplied
-/// with the whole-HUD fade. Like [`HudElementVisibility`] it survives retries and resets when a
-/// new song loads.
+/// with the whole-HUD fade. A retry goes back to what scripts left when the song loaded
+/// ([`LoadedHud`]).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HudElementAlpha {
     /// Opacity, 0..1, in [`HudElement::ALL`] order; `None` means 1.
@@ -194,4 +195,17 @@ impl HudElementAlpha {
     pub fn values(&self) -> [f32; 5] {
         self.alpha.map(|a| a.unwrap_or(1.0))
     }
+}
+
+/// The HUD as scripts left it when the song finished loading (`on_create`, `on_song_loaded`).
+/// A retry restores it in the frame of the reset: scripts that hide the HUD again in
+/// `on_song_start` run only after the retry pause, and until then it would show.
+#[derive(Debug, Clone, Copy)]
+pub struct LoadedHud {
+    pub visible: bool,
+    pub alpha: f32,
+    pub alpha_tween: Option<LinearTween>,
+    pub element_alpha: HudElementAlpha,
+    /// Player lanes, then opponent lanes.
+    pub lanes: [[ReceptorMods; 4]; 2],
 }

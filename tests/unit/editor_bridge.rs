@@ -207,6 +207,7 @@ mod menu_automation {
             parse_menu_screen("credits"),
             Some(MainMenuSubScreen::Credits)
         );
+        assert_eq!(parse_menu_screen("mods"), Some(MainMenuSubScreen::Mods));
         assert_eq!(
             parse_menu_screen("character_select"),
             Some(MainMenuSubScreen::CharacterSelect)

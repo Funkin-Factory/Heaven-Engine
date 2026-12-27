@@ -159,6 +159,9 @@ fn start_game(mut flags: LaunchFlags) {
     let fullscreen = pref_snap.auto_fullscreen;
     let debug_display_cfg = pref_snap.debug_display_config();
     let render_backend = flags.render_backend;
+    // Captures and the editor drive the game from outside its window: keep their full rate.
+    let background_cap =
+        flags.capture_timestamps_ms.is_empty() && flags.editor_bridge_port.is_none();
     let play_prefs = preferences.clone();
     let hot_reload = play::hot_reload::HotReloadConfig {
         enabled: flags.hot_reload_enabled(),
@@ -194,18 +197,24 @@ fn start_game(mut flags: LaunchFlags) {
                 .add_plugins((
                     AnimationsPlugin,
                     AlphabetPlugin,
-                    FrameLimiterPlugin,
+                    FrameLimiterPlugin { background_cap },
                     (MemReportPlugin, PipelineReportPlugin, PipelineWarmupPlugin),
                     LoadingScreenPlugin,
                     SoundTrayPlugin,
                     ui::screenshot::ScreenshotKeyPlugin,
-                    ui::text_outline::TextOutlinePlugin,
+                    (
+                        ui::text_outline::TextOutlinePlugin,
+                        ui::crisp_text::CrispTextPlugin,
+                    ),
                     MenuSharedPlugin,
                     QuickPanelPlugin,
                     TitlePlugin,
                     MainMenuPlugin,
                     core::input::gamepad::GamepadInputPlugin,
-                    ui::controller_setup::ControllerSetupPlugin,
+                    (
+                        ui::controller_setup::ControllerSetupPlugin,
+                        ui::mod_menu::ModMenuPlugin,
+                    ),
                     PlayPlugin::with_flags_and_preferences(flags, play_prefs),
                 ));
         },

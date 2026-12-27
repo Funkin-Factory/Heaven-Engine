@@ -60,6 +60,7 @@ use super::transition::{
 mod album;
 mod capsules;
 mod difficulty;
+mod dj;
 mod letters;
 mod rank;
 mod rating;
@@ -71,6 +72,7 @@ mod titles;
 pub(crate) use album::*;
 pub(crate) use capsules::*;
 pub(crate) use difficulty::*;
+pub(crate) use dj::*;
 pub(crate) use letters::*;
 pub(crate) use rank::*;
 pub(crate) use rating::*;
@@ -125,6 +127,8 @@ pub(crate) struct VSliceFreeplayView {
     kept_images: Vec<Handle<Image>>,
     /// Active DJ animation (loaded asynchronously via `results::character`).
     dj_anim: Option<CharacterAnim>,
+    /// The DJ's easter egg and TV, when nobody touches the menu.
+    dj_idle: Option<(DjIdle, DjTv)>,
     /// Frame label the DJ plays when a song is confirmed.
     dj_confirm_label: String,
     /// Seconds the DJ's `charSelect` clip still plays before everything leaves for the
@@ -241,6 +245,9 @@ impl VSliceFreeplayView {
             .flatten()
         {
             anim.despawn(commands);
+        }
+        if let Some((_, mut tv)) = self.dj_idle.take() {
+            tv.stop(commands);
         }
     }
 }
@@ -385,6 +392,7 @@ pub(crate) struct VSliceAssets<'w> {
     font_cache: ResMut<'w, AlphabetFontCache>,
     save: Option<ResMut<'w, GameSave>>,
     preview: Option<ResMut<'w, FreeplayPreviewState>>,
+    audio_sources: Option<Res<'w, Assets<crate::core::audio::backend::AudioSource>>>,
     replay_store: Option<Res<'w, ReplayStore>>,
     quick_panel: Option<Res<'w, crate::ui::QuickPanelState>>,
     char_select: Option<ResMut<'w, crate::ui::char_select::CharSelectScreen>>,
@@ -396,6 +404,7 @@ pub(crate) struct VSliceAssets<'w> {
 pub(crate) struct VSliceQueries<'w, 's> {
     entities: Query<'w, 's, Entity, With<VSliceEntity>>,
     char_select_hint: Query<'w, 's, &'static mut TextColor, With<VSliceCharSelectHint>>,
+    sinks: Query<'w, 's, &'static mut crate::core::audio::backend::AudioSink>,
     scroll_banners: Query<
         'w,
         's,
@@ -610,6 +619,9 @@ fn open_char_select(
     ) {
         anim.play_and_hold(label);
     }
+    if let Some((_, tv)) = &mut view.dj_idle {
+        tv.fade_out();
+    }
     view.char_select_delay_s = Some(
         dj.and_then(|d| d.char_select?.transition_delay)
             .filter(|s| s.is_finite())
@@ -724,6 +736,9 @@ pub(crate) fn draw_vslice_freeplay_system(
                 commands.entity(e).despawn();
             }
             *view = VSliceFreeplayView::default();
+            if let Some(preview) = assets.preview.as_deref_mut() {
+                preview.set_volume_mult(1.0);
+            }
         }
         menu.freeplay_back_requested = false;
         return;
@@ -1031,7 +1046,13 @@ pub(crate) fn draw_vslice_freeplay_system(
     let now_s = view.screen_time_s;
     let dj_exit_s = view.transition.exit_s;
     let view_dj_y = view.transition.char_select_offset(-175.0);
-    if let Some(dj_anim) = &mut view.dj_anim {
+    // `onPlayerAction`: the wheel moves the selection without a key.
+    let player_acted = keys
+        .as_deref()
+        .is_some_and(|keys| keys.get_just_pressed().next().is_some())
+        || view.selected_slot != model.selected_slot(menu.song_idx);
+    let anims = &mut *view;
+    if let Some(dj_anim) = &mut anims.dj_anim {
         let _ = dj_anim.update(
             &mut commands,
             &assets.mods,
@@ -1042,6 +1063,21 @@ pub(crate) fn draw_vslice_freeplay_system(
             dt,
             &mut q.sparrows,
         );
+        if let Some((idle, tv)) = &mut anims.dj_idle {
+            if player_acted {
+                idle.player_acted();
+            }
+            step_dj_idle(
+                dt,
+                dj_anim,
+                idle,
+                tv,
+                &mut commands,
+                &mut assets,
+                &mut q.sinks,
+                &mut shared,
+            );
+        }
         // `exitMovers`: the DJ slides `-width * 1.6` left in 0.5 s (`expoIn`).
         let exit_x = dj_exit_s.map_or(0.0, |e| {
             -DJ_EXIT_DISTANCE
@@ -1173,6 +1209,9 @@ pub(crate) fn draw_vslice_freeplay_system(
         if let Some(dj) = &mut view.dj_anim {
             // It ends before the song starts: the DJ must not go back to its idle.
             dj.play_and_hold(&label);
+        }
+        if let Some((_, tv)) = &mut view.dj_idle {
+            tv.fade_out();
         }
         if let Some(phrases) = &mut view.confirm_phrases {
             phrases.play(MAIN_CLIP, 0, None);

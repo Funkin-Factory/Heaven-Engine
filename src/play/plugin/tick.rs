@@ -312,6 +312,7 @@ pub(super) fn tick_play_state(
     }
 
     if state.needs_reset {
+        scripts.script_host.cancel_hud_tweens();
         audio_res.audio.pause(&mut audio_res.sinks);
         audio_res.sync.was_countdown = true;
         hud_texts.dialogue.queue_cleanup();

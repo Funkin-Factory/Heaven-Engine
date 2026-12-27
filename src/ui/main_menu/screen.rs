@@ -6,7 +6,7 @@ use super::*;
 const MENU_BG_PATH: &str = "ui/main-menu/menu-bg.png";
 const MENU_MAGENTA_PATH: &str = "ui/main-menu/menu-bg-magenta.png";
 const MENU_DESAT_PATH: &str = "ui/main-menu/menu-desat.png";
-const FREAKY_MENU_PATH: &str = "ui/main-menu/freaky-menu/freaky-menu.ogg";
+pub(crate) const FREAKY_MENU_PATH: &str = "ui/main-menu/freaky-menu/freaky-menu.ogg";
 
 pub(super) const MENU_ITEM_DEFS: [(&str, &str, &str); 5] = [
     ("storymode", "ui/main-menu/items/story-mode", "storymode"),
@@ -236,11 +236,11 @@ pub(super) fn uses_shared_overlay(screen: MainMenuSubScreen) -> bool {
     )
 }
 
-/// Version label (yellow) after the engine name and, on prototype builds, the notice (blue) on
+/// Version label (yellow) after the engine name and, on alpha and beta builds, the notice (blue) on
 /// the lines below, as spans of the left watermark. Scripts replace only the engine name, so the
 /// build information stays. See `crate::build_info`.
 fn spawn_build_watermark(watermark: &mut EntityCommands, font: &Handle<Font>) {
-    use crate::build_info::{BUILD_ID, RELEASE_CHANNEL, watermark_notice, watermark_version};
+    use crate::build_info::{BUILD_ID, ENGINE_VERSION, ReleaseChannel, version_label};
 
     const VERSION_COLOR: Color = Color::srgb(1.0, 0.9, 0.2);
     const NOTICE_COLOR: Color = Color::srgb(0.45, 0.75, 1.0);
@@ -256,15 +256,15 @@ fn spawn_build_watermark(watermark: &mut EntityCommands, font: &Handle<Font>) {
     // one is yellow); `TextOutline` mirrors the spans onto its copies.
     watermark.insert((
         bevy::text::TextBounds::new_horizontal(MAX_WIDTH),
-        crate::ui::text_outline::TextOutline::black(1.5),
+        crate::ui::text_outline::TextOutline::black(1.0),
     ));
     watermark.with_children(|spans| {
         spans.spawn((
-            TextSpan::new(format!(" {}", watermark_version(RELEASE_CHANNEL, BUILD_ID))),
+            TextSpan::new(format!(" {}", version_label(ENGINE_VERSION, BUILD_ID))),
             span_font(16.0),
             TextColor(VERSION_COLOR),
         ));
-        if let Some(notice) = watermark_notice(RELEASE_CHANNEL) {
+        if let Some(notice) = ReleaseChannel::from_version(ENGINE_VERSION).notice() {
             spans.spawn((
                 TextSpan::new(format!("\n{notice}")),
                 span_font(14.0),
@@ -315,7 +315,11 @@ pub(super) fn black_out_covered_menu(
     mut backgrounds: Query<&mut Sprite, With<MainMenuBg>>,
     mut watermarks: Query<&mut Visibility, With<MainMenuWatermark>>,
 ) {
-    let covered = menu.freeplay_covers || menu.sub_screen == MainMenuSubScreen::CharacterSelect;
+    let covered = menu.freeplay_covers
+        || matches!(
+            menu.sub_screen,
+            MainMenuSubScreen::CharacterSelect | MainMenuSubScreen::Mods
+        );
     let (color, visibility) = if covered {
         (Color::BLACK, Visibility::Hidden)
     } else {

@@ -141,7 +141,7 @@ pub(super) fn default_animations(role: Role) -> Vec<BaseAnimationData> {
     labels(list)
 }
 
-pub(super) fn labels(list: &[(&str, &str, bool)]) -> Vec<BaseAnimationData> {
+pub(crate) fn labels(list: &[(&str, &str, bool)]) -> Vec<BaseAnimationData> {
     list.iter()
         .map(|(name, prefix, looped)| BaseAnimationData {
             name: (*name).to_string(),

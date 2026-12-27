@@ -9,6 +9,7 @@ use crate::utils::constants::{
 };
 
 use super::manifest::sanitize_mod_id;
+use super::mod_list::ModList;
 use super::vfs::LoadedMod;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -256,8 +257,11 @@ pub fn discover_mod_scripts(
     out
 }
 
+/// Orders mods from the lowest to the highest precedence: the player's order first, then
+/// `priority` and id, with every mod after its dependencies.
 pub fn sort_mods_by_priority_and_deps(
     mods: Vec<LoadedMod>,
+    list: &ModList,
     warnings: &mut Vec<String>,
 ) -> Vec<LoadedMod> {
     if mods.len() <= 1 {
@@ -266,9 +270,9 @@ pub fn sort_mods_by_priority_and_deps(
 
     let mut ordered = mods;
     ordered.sort_by(|a, b| {
-        a.manifest
-            .priority
-            .cmp(&b.manifest.priority)
+        list.position(&a.manifest.id)
+            .cmp(&list.position(&b.manifest.id))
+            .then_with(|| a.manifest.priority.cmp(&b.manifest.priority))
             .then_with(|| a.manifest.id.cmp(&b.manifest.id))
     });
 
@@ -304,12 +308,7 @@ pub fn sort_mods_by_priority_and_deps(
     while let Some(pos) = ready
         .iter()
         .enumerate()
-        .min_by_key(|(_, idx)| {
-            (
-                ordered[**idx].manifest.priority,
-                &ordered[**idx].manifest.id,
-            )
-        })
+        .min_by_key(|(_, idx)| **idx)
         .map(|(p, _)| p)
     {
         let u = ready.remove(pos);

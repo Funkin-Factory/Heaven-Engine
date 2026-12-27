@@ -17,7 +17,7 @@ use crate::utils::conductor::SongTimeChange;
 use super::main_menu::{MainMenuState, MainMenuSubScreen};
 use super::menu_shared::{ActiveScene, AppScene, MENU_BPM, MenuSharedState};
 
-const FREAKY_MENU_PATH: &str = "ui/main-menu/freaky-menu/freaky-menu.ogg";
+use crate::ui::main_menu::FREAKY_MENU_PATH;
 pub(crate) const FREEPLAY_RANDOM_MUSIC_PATH: &str =
     "ui/freeplay/freeplay-random/freeplay-random.ogg";
 pub(crate) const FREEPLAY_RANDOM_BPM: f64 = 145.0;
@@ -75,11 +75,16 @@ pub(crate) struct FreeplayPreviewState {
     fading_out: bool,
     /// Freeplay is leaving for the character select: nothing new starts.
     pub(crate) suspended: bool,
-    /// Current target volume multiplier (e.g. DJ ducking in Phase 10).
+    /// Multiplier of the previews' volume (0 counts as 1), see [`Self::set_volume_mult`].
     volume_mult: f32,
 }
 
 impl FreeplayPreviewState {
+    /// Volume of the previews from the next one or the next loop on: the DJ's TV lowers it.
+    pub(crate) fn set_volume_mult(&mut self, mult: f32) {
+        self.volume_mult = mult;
+    }
+
     fn effective_volume(&self) -> f32 {
         let mult = if self.volume_mult > 0.0 {
             self.volume_mult
@@ -264,9 +269,12 @@ pub(crate) fn tick_freeplay_preview_system(
             .as_deref()
             .is_some_and(|m| m.sub_screen == MainMenuSubScreen::FreeplaySelect);
 
-    let to_char_select = menu
-        .as_deref()
-        .is_some_and(|m| m.sub_screen == MainMenuSubScreen::CharacterSelect);
+    let to_own_music = menu.as_deref().is_some_and(|m| {
+        matches!(
+            m.sub_screen,
+            MainMenuSubScreen::CharacterSelect | MainMenuSubScreen::Mods
+        )
+    });
     let was_open = std::mem::replace(&mut state.was_open, in_freeplay);
     if in_freeplay && state.suspended {
         return;
@@ -281,8 +289,8 @@ pub(crate) fn tick_freeplay_preview_system(
             || state.explicit_request
             || back_to_menu
         {
-            if app_scene.current == ActiveScene::Play || to_char_select {
-                // The play scene and the character select stop the music themselves; just clear
+            if app_scene.current == ActiveScene::Play || to_own_music {
+                // The play scene, the character select and the mod menu stop the music themselves; just clear
                 // preview state.
                 state.desired = PreviewRequest::None;
                 state.active = PreviewRequest::None;

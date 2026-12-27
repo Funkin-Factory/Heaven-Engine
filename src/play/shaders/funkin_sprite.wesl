@@ -55,6 +55,10 @@ struct FunkinSpriteUniform {
     filter_5: vec4<f32>,
     // .xyz = sRGB colour under an AddSrgb sprite
     filter_6: vec4<f32>,
+    // .xyz = sRGB colour to replace, .w = hue threshold
+    filter_7: vec4<f32>,
+    // .xyz = sRGB colour that replaces it
+    filter_8: vec4<f32>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(20) var<uniform> fx: FunkinSpriteUniform;
@@ -77,6 +81,7 @@ const MODE_ANGLE_MASK: u32 = 131072u;
 const MODE_PURE_COLOR: u32 = 262144u;
 const MODE_BLUE_FADE: u32 = 524288u;
 const MODE_SCREEN_FADE: u32 = 4194304u;
+const MODE_REPLACE_COLOR: u32 = 8388608u;
 const MODE_FADE_TOP: u32 = 1048576u;
 const MODE_FADE_BOTTOM: u32 = 2097152u;
 
@@ -249,6 +254,20 @@ fn apply_hsv(c: vec3<f32>, factors: vec3<f32>) -> vec3<f32> {
     return hsv_to_rgb(hsv);
 }
 
+// `replace-color.frag`: moves the hues near `from_rgb`'s to `to_rgb`'s.
+fn apply_replace_color(c: vec3<f32>, from_rgb: vec3<f32>, to_rgb: vec3<f32>, threshold: f32) -> vec3<f32> {
+    var hsv = rgb_to_hsv(c);
+    let from_hsv = rgb_to_hsv(from_rgb);
+    let to_hsv = rgb_to_hsv(to_rgb);
+    let d = abs(hsv.x - from_hsv.x);
+    let dist = min(d, 1.0 - d);
+    let blend = (1.0 - smoothstep(threshold * 0.5, threshold, dist)) * step(0.05, hsv.y);
+    hsv.x = mix(hsv.x, to_hsv.x, blend);
+    hsv.y = mix(hsv.y, hsv.y * (to_hsv.y / max(from_hsv.y, 1.0e-4)), blend);
+    hsv.z = mix(hsv.z, hsv.z * (to_hsv.z / max(from_hsv.z, 1.0e-4)), blend);
+    return hsv_to_rgb(vec3<f32>(hsv.x, clamp(hsv.y, 0.0, 1.0), clamp(hsv.z, 0.0, 1.0)));
+}
+
 // `gaussian-blur.frag` `blur13`, on premultiplied colour.
 fn blur13(uv: vec2<f32>, resolution: vec2<f32>, direction: vec2<f32>, input_premultiplied: bool) -> vec4<f32> {
     let off1 = vec2<f32>(1.411764705882353) * direction / resolution;
@@ -411,6 +430,16 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         srgb_col = vec4<f32>(clamp(color3, vec3<f32>(0.0), vec3<f32>(1.0)), srgb_col.a);
     }
 
+    if (mode_flags & MODE_REPLACE_COLOR) != 0u && srgb_col.a > 0.0 {
+        let straight = unpremultiply(srgb_col, false).rgb;
+        let rgb = apply_replace_color(
+            select(srgb_col.rgb, straight, input_premultiplied),
+            fx.filter_7.xyz,
+            fx.filter_8.xyz,
+            fx.filter_7.w,
+        );
+        srgb_col = vec4<f32>(select(rgb, rgb * srgb_col.a, input_premultiplied), srgb_col.a);
+    }
     if (mode_flags & MODE_HSV) != 0u {
         srgb_col = vec4<f32>(apply_hsv(srgb_col.rgb, fx.filter_1.xyz), srgb_col.a);
     }

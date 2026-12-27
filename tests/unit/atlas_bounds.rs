@@ -8,7 +8,8 @@ use crate::core::render::animations::animate_atlas::{
     AnimateTimelineLayer,
 };
 use crate::core::render::animations::atlas_composite::{
-    CompositePiece, FlxAnimateTransformParams, compose_flx_piece_bevy_affine, flixel_whole_bounds,
+    CompositePiece, FlxAnimateTransformParams, build_composite_clip, compose_flx_piece_bevy_affine,
+    flixel_whole_bounds,
 };
 use crate::ui::results::character::unhitboxed_top_left;
 
@@ -110,6 +111,37 @@ fn a_rotated_symbol_counts_with_the_rotated_box_of_its_contents() {
         "{:?}",
         flixel_whole_bounds(&a)
     );
+}
+
+/// Clips are placed by the corner of their timeline's box: a tight outline of the drawn pixels
+/// put a character's clips from one atlas higher than those from another.
+#[test]
+fn clips_are_placed_by_the_box_flixel_animate_measures() {
+    let pair = vec![frame(0, vec![sprite([0.0, 0.0]), sprite([20.0, 20.0])])];
+    let r = std::f32::consts::FRAC_1_SQRT_2;
+    let rotate_45 = [r, r, -r, r, 0.0, 0.0];
+    let mut held = frame(0, vec![instance("pair", rotate_45, false)]);
+    held.name = Some("intro".to_string());
+    let outer = vec![frame(0, vec![instance("pair", rotate_45, false)])];
+    let a = atlas(vec![held], vec![("pair", pair), ("outer", outer)]);
+    let indices = HashMap::from([("sq".to_string(), 0)]);
+    let side = 30.0 * std::f32::consts::SQRT_2;
+    for json in [
+        r#"{"name": "intro", "prefix": "intro"}"#,
+        r#"{"name": "intro", "prefix": "outer", "animType": "symbol"}"#,
+    ] {
+        let anim = serde_json::from_str(json).expect("animation parses");
+        let clip = build_composite_clip(&a, &indices, &anim).expect("the clip exists");
+        assert!(
+            close(
+                (clip.bounds_min, clip.bounds_size),
+                ([-side / 2.0, 0.0], [side, side])
+            ),
+            "{json}: {:?} {:?}",
+            clip.bounds_min,
+            clip.bounds_size
+        );
+    }
 }
 
 #[test]

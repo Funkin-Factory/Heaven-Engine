@@ -10,6 +10,10 @@ History before this file exists only in `git log`.
 ### Added
 
 - CI (`.github/workflows/build.yml`): added an `android` build target (`arm64-v8a` / `aarch64-linux-android` via `cargo-ndk` building `libheaven_engine.so` as `cdylib`, uploaded as the `heaven-android` artifact) alongside `windows` and `linux`, and scoped `Swatinem/rust-cache@v2` keys by platform and profile (`debug` / `release`) with `ANDROID_NDK_HOME` tracked in `env-vars`.
+- Mod menu (V-Slice's `ModMenuState` from `preview/public-playtest`), opened from the QuickPanel or Options > Mods: turns mods on and off with the mods they need, orders them with `Ctrl` + up/down, and applies the list by electrocuting the characters in the chairs, which each mod can replace (`ui/mods/characters/mod-bf` and `mod-gf`). See `docs/MOD-MENU.md`. Not included: drag and drop, zip files, one-click downloads, mouse.
+- `mods.json` in the user data folder holds which mods are enabled and their order; it is written by the mod menu and replaces `enabled` and `priority` of the `mod.toml` of the mods it lists. Without the file nothing changes.
+- Menu scripts: `menu_state()` and `on_state_change_end` report `"mods"` in the mod menu, and the editor bridge's `open_menu` accepts it.
+- Freeplay DJ: the idle animations of V-Slice. After 60 s without a key the DJ plays `idleEasterEgg` (Boyfriend and Pico), and after 120 s more Boyfriend watches cartoons on TV, with the music lowered. Any key restarts the count.
 - Scripting: a prop spawned or moved (`prop_z`) to a z beyond -1000..1000, where no camera draws it, logs a warning naming the prop; QT: Rewired's outros and flashes used V-Slice `zIndex` values such as 99999 as z and were silently invisible.
 - `char_attach_atlas(target, id, symbol, path, true)` hides what the placeholder symbol draws itself (V-Slice scripts hide it by hand; QT: Rewired's CG5 showed a second, red guide mouth).
 - Scripting: `copy_shader(from, to)` gives a target the built-in sprite shader (drop shadow,
@@ -602,6 +606,14 @@ History before this file exists only in `git log`.
 ### Fixed
 
 - Windows: the game crashed at startup, when creating its window (`OleInitialize failed! Result was: RPC_E_CHANGED_MODE`). miniaudio initialises COM as multithreaded on the thread that opens the audio device, which was the main one, where winit needs it single-threaded. The device now has its own thread that opens, reopens and closes it.
+- Characters and stage props made of Animate atlases are placed by the box flixel-animate measures (`flixel_layers_bounds`, until now only used by the results screen) instead of a tight outline of the drawn pixels. The two differ when an atlas has rotated symbols, which moved its clips against those of the character's other atlases: QT: Rewired's Pico jumped 13 px up in Blissful's opening scene.
+- A character animation whose frame label is not in its atlas takes it from the character's other atlases, as flixel-animate searches every atlas merged into the sprite, before being left out. QT: Rewired's Pico froze on one frame instead of dancing in Blissful.
+- Playable character files read the mods' `_merge` files, so a mod can add its characters to `ownedChars`: with Pico chosen, Freeplay did not list QT: Rewired's Blissful (Pico Mix).
+- Dad blinked out for a frame before every beat: an atlas clip index past its frame label is dropped again, as flixel-animate's `addByFrameLabelIndices` does (Dad's `idle-hold`, Girlfriend's `drop70`). Indices past a symbol or a whole timeline still give an empty frame (QT: Rewired's saw).
+- Texts drawn with `Text2d` are sharp, as in V-Slice: their glyphs sit on whole pixels (`ui::crisp_text`). Bevy places them at fractional positions, which smeared every stem over two pixels. The score, botplay and main menu watermark outlines are 1 px instead of 1.25 and 1.5, which blurred them too.
+- The volume tray hides after a second at volume 0 or muted too; like V-Slice, it stayed on screen until there was sound again.
+- A retry puts the HUD back in one frame, to what the scripts left when the song loaded (`on_create`, `on_song_loaded`): whole-HUD fade, element opacity and lanes. Before, the lanes were shown at once, the health bar, icons and score kept the opacity of the last attempt, and songs that start with the HUD hidden (QT: Rewired's Obliterated Erect) showed parts of it until `on_song_start` hid them, after the 0.5 s retry pause.
+- A retry cancels script tweens on lanes and on the HUD camera; a fade left from the last attempt kept changing what the retry had reset.
 - The Erect/Nightmare health scripts were missing from the assets revision the repository pinned, so a fresh clone had no extra drain and CI failed; the `assets` submodule now points at the one that has them.
 - A retry fires the chart's song events again, as V-Slice's `resetSong` re-arms them; they stayed spent after the first attempt (QT: Rewired's saws never came back).
 - Rating and combo popups no longer stay frozen over the Game Over screen: V-Slice stops drawing the PlayState under it.
@@ -1008,6 +1020,15 @@ History before this file exists only in `git log`.
   chart and could re-emit already spawned notes because `next_note_index` was not adjusted.
 
 ### Changed
+- The engine and assets repositories moved to the `Funkin-Factory` GitHub organization: the submodule URL, the crash dialog's bug report link, `scripts/fetch-bin.mjs` and the README point there. Existing clones: `git remote set-url origin https://github.com/Funkin-Factory/Heaven-Engine.git && git submodule sync`.
+- The engine is now versioned as an alpha, `0.1.0-alpha.1`, instead of a dated prototype: it is
+  playable, and a version says whether mods may break, which a date cannot. The main menu
+  watermark shows `v0.1.0-alpha.1 (<build id>)` and an alpha notice. The release channel comes
+  from the version in `Cargo.toml`; there is no separate constant to change.
+- The frame rate is capped while the window is unfocused or minimized: 30 FPS in menus, 60 in a
+  song (never above the user's own cap; `--capture-ms` and `--editor-bridge` are exempt). With
+  VSync off and the frame rate unlocked, a minimized game kept rendering at full speed.
+- The score and botplay texts use V-Slice's bitmap font at 16 px (`ui/fonts/vcr-bmp.fnt` / `.png`, `ui::bitmap_font`) instead of the VCR TTF at 20 px, so they are smaller. The TTF is still used when the text has a character the bitmap font lacks or the display has a scale factor. A mod that restyles these texts replaces `vcr-bmp`, as in V-Slice.
 - Tests are split in two: `tests/unit/` (versioned, run by CI) and `tests/local/` (tests of one specific mod from `mods/`, unversioned, run with the new `cargo test-local` alias through the `local-tests` Cargo feature). `spaghetti_lua_external_mod_executes_without_errors` moved to the second.
 - Cameras composite in sRGB (`CompositingSpace::Srgb`, `core/render/compositing.rs`): alpha blending, additive and multiply/screen blends now mix gamma-encoded colour as OpenFL / Flixel (and so V-Slice) do, instead of linear light, where translucent sprites, fades and glows came out brighter and more saturated. The sprite, GLSL-wrapper, rain and stage-blend post shaders read and write sRGB values accordingly. Freeplay no longer needs its linear-light alpha compensations (`linear_add_alpha`, `flixel_alpha`, removed with their tests).
 - Vanilla week songs with `erect` and `nightmare` difficulties now drain a small amount of

@@ -3,9 +3,12 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::core::frame_limiter::{FramePacer, frame_cap_duration, wait_until};
+use crate::core::frame_limiter::{
+    FramePacer, background_frame_duration, frame_cap_duration, wait_until,
+};
 use crate::play::song::{chart_notes_from_json, chart_notes_from_json_all_difficulties};
 use crate::scripting::ScriptValue;
+use crate::ui::menu_shared::ActiveScene;
 use crate::vulkan_drivers_to_disable;
 
 // ---- frame cap -------------------------------------------------------------------------
@@ -26,6 +29,34 @@ fn frame_cap_follows_framerate_preference() {
 fn unlocked_framerate_disables_the_cap() {
     assert_eq!(frame_cap_duration(60, true), None);
     assert_eq!(frame_cap_duration(0, true), None);
+}
+
+#[test]
+fn background_cap_applies_with_unlocked_framerate() {
+    let fps_30 = Duration::from_nanos(1_000_000_000 / 30);
+    let fps_60 = Duration::from_nanos(1_000_000_000 / 60);
+    for scene in [
+        ActiveScene::Title,
+        ActiveScene::MainMenu,
+        ActiveScene::Results,
+    ] {
+        assert_eq!(background_frame_duration(None, scene), fps_30);
+    }
+    assert_eq!(background_frame_duration(None, ActiveScene::Play), fps_60);
+}
+
+#[test]
+fn background_cap_never_raises_the_users_cap() {
+    let user_30 = frame_cap_duration(30, false);
+    let user_145 = frame_cap_duration(145, false);
+    assert_eq!(
+        Some(background_frame_duration(user_30, ActiveScene::Play)),
+        user_30
+    );
+    assert_eq!(
+        Some(background_frame_duration(user_145, ActiveScene::Play)),
+        frame_cap_duration(60, false)
+    );
 }
 
 #[test]
