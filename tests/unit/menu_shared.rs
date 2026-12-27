@@ -9,7 +9,9 @@ fn trim_process_heap_is_safe_and_handles_repeated_calls() {
     let second = trim_process_heap();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     let _ = (first, second);
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    #[cfg(target_os = "windows")]
+    assert!(first && second);
+    #[cfg(not(any(all(target_os = "linux", target_env = "gnu"), target_os = "windows")))]
     assert!(!first && !second);
 }
 

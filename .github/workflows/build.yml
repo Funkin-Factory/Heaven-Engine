@@ -13,11 +13,12 @@ on:
       profile:
         description: "Cargo build profile"
         required: true
-        default: "debug"
+        default: "ci-release"
         type: choice
         options:
-          - debug
+          - ci-release
           - release
+          - debug
 
 env:
   CARGO_TERM_COLOR: always
@@ -49,7 +50,24 @@ jobs:
           sparse-checkout: |
             src
             crates
+            .cargo
             .github
+
+      - name: Exclude Cargo and workspace from Windows Defender
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $paths = @(
+            $env:GITHUB_WORKSPACE,
+            "$env:USERPROFILE\.cargo",
+            "$env:USERPROFILE\.rustup",
+            $env:TEMP
+          ) | Where-Object { $_ -and (Test-Path $_) }
+          try {
+            Add-MpPreference -ExclusionPath $paths -ExclusionProcess @("cargo.exe", "rustc.exe", "rust-lld.exe", "link.exe", "cl.exe") -ErrorAction Stop
+          } catch {
+            Write-Host "Defender exclusion skipped: $_"
+          }
 
       - name: Install Linux system dependencies
         if: matrix.platform == 'linux'
@@ -76,25 +94,29 @@ jobs:
       - name: Cache Cargo dependencies and target
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.platform }}-${{ inputs.profile == 'release' && 'release' || 'debug' }}
+          key: ${{ matrix.platform }}-${{ inputs.profile || 'ci-release' }}
           cache-on-failure: "true"
 
-      - name: Build heaven (debug)
-        if: ${{ inputs.profile != 'release' }}
-        run: cargo build --locked --features audio
+      - name: Build heaven (ci-release)
+        if: ${{ (inputs.profile || 'ci-release') == 'ci-release' }}
+        run: cargo build --locked --profile ci-release --features audio
 
       - name: Build heaven (release)
         if: ${{ inputs.profile == 'release' }}
         run: cargo build --locked --release --features audio
+
+      - name: Build heaven (debug)
+        if: ${{ inputs.profile == 'debug' }}
+        run: cargo build --locked --features audio
 
       - name: Stage binary artifact (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $profileDir = if ("${{ inputs.profile }}" -eq "release") { "release" } else { "debug" }
+          $profileDir = "${{ inputs.profile || 'ci-release' }}"
           Copy-Item "target/$profileDir/heaven.exe" "dist/heaven.exe"
-          if (Test-Path "target/$profileDir/heaven.pdb") {
+          if ($profileDir -eq "debug" -and (Test-Path "target/$profileDir/heaven.pdb")) {
             Copy-Item "target/$profileDir/heaven.pdb" "dist/heaven.pdb"
           }
 
@@ -103,11 +125,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          if [ "${{ inputs.profile }}" = "release" ]; then
-            PROFILE_DIR="release"
-          else
-            PROFILE_DIR="debug"
-          fi
+          PROFILE_DIR="${{ inputs.profile || 'ci-release' }}"
           cp "target/$PROFILE_DIR/heaven" "dist/heaven"
           chmod +x "dist/heaven"
 

@@ -84,3 +84,11 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = true
+
+# Fast-compiling release profile for CI builds: keeps full `-O3`, `strip = true` and
+# `debug-assertions = false` (so wgpu's D3D12/Vulkan validation layers and `.pdb` emission stay
+# off), while running codegen and ThinLTO across all CPU cores instead of single-threaded fat LTO.
+[profile.ci-release]
+inherits = "release"
+lto = "thin"
+codegen-units = 16

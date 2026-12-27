@@ -77,6 +77,22 @@ jobs:
         with:
           submodules: true
 
+      - name: Exclude Cargo and workspace from Windows Defender
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $paths = @(
+            $env:GITHUB_WORKSPACE,
+            "$env:USERPROFILE\.cargo",
+            "$env:USERPROFILE\.rustup",
+            $env:TEMP
+          ) | Where-Object { $_ -and (Test-Path $_) }
+          try {
+            Add-MpPreference -ExclusionPath $paths -ExclusionProcess @("cargo.exe", "rustc.exe", "rust-lld.exe", "link.exe", "cl.exe") -ErrorAction Stop
+          } catch {
+            Write-Host "Defender exclusion skipped: $_"
+          }
+
       - name: Install Linux system dependencies
         if: matrix.platform == 'linux'
         run: |

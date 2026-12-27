@@ -32,10 +32,11 @@ pub(crate) const MAX_CAPPED_FPS: u32 = 500;
 pub(crate) const BACKGROUND_MENU_FPS: u32 = 30;
 pub(crate) const BACKGROUND_PLAY_FPS: u32 = 60;
 
-/// Time before the deadline at which the limiter stops sleeping and spins. OS sleeps
-/// overshoot by tens of microseconds on Linux/macOS and up to ~1 ms on Windows.
+/// Time before the deadline at which the limiter stops sleeping and spins. Rust's
+/// `thread::sleep` uses high-resolution waitable timers on Windows 10 1803+ (~0.5 ms wakeup
+/// jitter) and `nanosleep`/`clock_nanosleep` on Linux/macOS (tens of microseconds).
 #[cfg(windows)]
-const SPIN_MARGIN: Duration = Duration::from_micros(1500);
+const SPIN_MARGIN: Duration = Duration::from_micros(600);
 #[cfg(not(windows))]
 const SPIN_MARGIN: Duration = Duration::from_micros(400);
 
@@ -119,7 +120,10 @@ impl FramePacer {
     }
 }
 
-/// Sleeps until `SPIN_MARGIN` before `deadline`, then yields/spins until it passes.
+/// Sleeps until `SPIN_MARGIN` before `deadline`, then spins in user space until it passes.
+/// Avoids `thread::yield_now` (`SwitchToThread` on Windows) inside the sub-millisecond tail so
+/// the main thread neither hammers kernel syscalls nor surrenders its quantum for a 15.6 ms
+/// scheduler slice right before the frame deadline.
 pub(crate) fn wait_until(deadline: Instant) {
     let now = Instant::now();
     if deadline <= now {
@@ -131,7 +135,6 @@ pub(crate) fn wait_until(deadline: Instant) {
     }
     while Instant::now() < deadline {
         std::hint::spin_loop();
-        std::thread::yield_now();
     }
 }
 
