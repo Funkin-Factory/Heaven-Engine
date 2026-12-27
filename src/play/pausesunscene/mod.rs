@@ -3,9 +3,13 @@ mod systems;
 
 use bevy::prelude::*;
 
+#[cfg(test)]
+pub(crate) use components::{MenuSlideDir, PauseMenuAction};
 pub use components::{PauseOverlayCamera, PauseSubSceneState};
 #[cfg(test)]
-pub(crate) use systems::{format_song_time, menu_target_coords};
+pub(crate) use systems::{
+    build_menu_entries, format_song_time, format_submenu_label, menu_target_coords,
+};
 
 pub struct PauseSubScenePlugin;
 

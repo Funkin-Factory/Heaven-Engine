@@ -12,6 +12,7 @@ pub(super) fn tick_char_select_system(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     controls: Res<Controls>,
+    error_overlay: Option<Res<crate::ui::script_errors::ScriptErrorOverlay>>,
     app_scene: Res<AppScene>,
     mut screen: ResMut<CharSelectScreen>,
     mut veil: ResMut<CharSelectVeil>,
@@ -51,7 +52,14 @@ pub(super) fn tick_char_select_system(
     };
     scene.poll_loads(&mut assets);
     if open {
-        let input = Input::read(&keys, &controls, shared.pending_scene.is_some());
+        let swallowed_bksp =
+            crate::ui::script_errors::backspace_swallowed(error_overlay.as_deref());
+        let input = Input::read(
+            &keys,
+            &controls,
+            shared.pending_scene.is_some(),
+            swallowed_bksp,
+        );
         let leaving = scene.tick(
             time.delta_secs().min(0.1),
             &input,
@@ -87,7 +95,12 @@ pub(crate) struct Input {
 }
 
 impl Input {
-    pub(crate) fn read(keys: &ButtonInput<KeyCode>, controls: &Controls, blocked: bool) -> Self {
+    pub(crate) fn read(
+        keys: &ButtonInput<KeyCode>,
+        controls: &Controls,
+        blocked: bool,
+        swallow_backspace: bool,
+    ) -> Self {
         if blocked {
             return Self {
                 just: [false; 4],
@@ -110,7 +123,8 @@ impl Input {
             accept: controls.just_pressed(keys, Action::Accept)
                 || keys.any_just_pressed([KeyCode::Enter, KeyCode::Space]),
             back: controls.just_pressed(keys, Action::Back)
-                || keys.any_just_pressed([KeyCode::Escape, KeyCode::Backspace]),
+                || keys.just_pressed(KeyCode::Escape)
+                || (!swallow_backspace && keys.just_pressed(KeyCode::Backspace)),
         }
     }
 }

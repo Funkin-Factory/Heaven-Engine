@@ -75,6 +75,12 @@ pub const MISSING_FILES_TEXT: DialogText<'static> = DialogText {
     subtitle: "Heaven Engine cannot continue because some files it needs are missing or broken. The list is below: reinstall the game, or fix or remove the mod that owns them.",
 };
 
+/// Text of the dialog when the base `assets/` folder is missing.
+pub const MISSING_ASSETS_TEXT: DialogText<'static> = DialogText {
+    heading: "Missing assets folder",
+    subtitle: "Heaven Engine could not find the 'assets' folder next to the executable. Put the 'assets' folder next to the binary (or set HEAVEN_ASSETS_DIR) and restart.",
+};
+
 /// Launches the out-of-process native OS crash dialog (Qt on Linux, Windows Forms on Windows).
 /// Returns `true` if a native dialog process was started and exited cleanly.
 pub fn show_native_crash_dialog(
@@ -674,5 +680,5 @@ fn launch_windows_forms_dialog(
     ])
     .stdin(Stdio::null())
     .creation_flags(0x0800_0000);
-    cmd.status().is_ok()
+    cmd.status().is_ok_and(|s| s.success())
 }

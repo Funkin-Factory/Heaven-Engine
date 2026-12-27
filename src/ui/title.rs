@@ -568,6 +568,7 @@ pub fn tick_title_system(
     mut alpha_cache: ResMut<AlphabetFontCache>,
     keys: Res<ButtonInput<KeyCode>>,
     controls: Res<Controls>,
+    error_overlay: Option<Res<crate::ui::script_errors::ScriptErrorOverlay>>,
     app_scene: Res<AppScene>,
     quick_panel: Option<Res<crate::ui::QuickPanelState>>,
     look: Option<Res<super::menu_scripts::MenuScriptLook>>,
@@ -633,7 +634,9 @@ pub fn tick_title_system(
     }
 
     // Exit on Back
-    if controls.just_pressed(&keys, Action::Back) {
+    if !crate::ui::script_errors::backspace_swallowed(error_overlay.as_deref())
+        && controls.just_pressed(&keys, Action::Back)
+    {
         exit.write(AppExit::Success);
         return;
     }

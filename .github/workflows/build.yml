@@ -41,9 +41,6 @@ jobs:
           - platform: linux
             os: ubuntu-latest
             artifact: heaven-linux
-          - platform: android
-            os: ubuntu-latest
-            artifact: heaven-android
 
     steps:
       - name: Checkout repository
@@ -71,55 +68,24 @@ jobs:
             libxrandr-dev \
             libxi-dev
 
-      - name: Configure Android NDK
-        if: matrix.platform == 'android'
-        shell: bash
-        run: |
-          NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
-          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
-            NDK_DIR="$(ls -d /usr/local/lib/android/sdk/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
-          fi
-          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
-            echo "::error::Android NDK not found on runner"
-            exit 1
-          fi
-          echo "Using Android NDK: $NDK_DIR"
-          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
-
-      - name: Install cargo-ndk
-        if: matrix.platform == 'android'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
-
       - name: Install Rust toolchain (1.99.1)
         uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: "1.99.1"
-          targets: ${{ matrix.platform == 'android' && 'aarch64-linux-android' || (matrix.platform == 'windows' && 'x86_64-pc-windows-msvc' || 'x86_64-unknown-linux-gnu') }}
 
       - name: Cache Cargo dependencies and target
         uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.platform }}-${{ inputs.profile == 'release' && 'release' || 'debug' }}
           cache-on-failure: "true"
-          env-vars: CARGO CC CFLAGS CXX CMAKE RUST ANDROID_NDK_HOME
 
       - name: Build heaven (debug)
-        if: matrix.platform != 'android' && inputs.profile != 'release'
+        if: ${{ inputs.profile != 'release' }}
         run: cargo build --locked --features audio
 
       - name: Build heaven (release)
-        if: matrix.platform != 'android' && inputs.profile == 'release'
+        if: ${{ inputs.profile == 'release' }}
         run: cargo build --locked --release --features audio
-
-      - name: Build heaven_engine for Android (debug)
-        if: matrix.platform == 'android' && inputs.profile != 'release'
-        run: cargo ndk -t arm64-v8a -p 26 rustc --lib --locked --features audio --crate-type cdylib
-
-      - name: Build heaven_engine for Android (release)
-        if: matrix.platform == 'android' && inputs.profile == 'release'
-        run: cargo ndk -t arm64-v8a -p 26 rustc --lib --locked --release --features audio --crate-type cdylib
 
       - name: Stage binary artifact (Windows)
         if: matrix.platform == 'windows'
@@ -144,18 +110,6 @@ jobs:
           fi
           cp "target/$PROFILE_DIR/heaven" "dist/heaven"
           chmod +x "dist/heaven"
-
-      - name: Stage binary artifact (Android)
-        if: matrix.platform == 'android'
-        shell: bash
-        run: |
-          mkdir -p dist/jniLibs/arm64-v8a
-          if [ "${{ inputs.profile }}" = "release" ]; then
-            PROFILE_DIR="release"
-          else
-            PROFILE_DIR="debug"
-          fi
-          cp "target/aarch64-linux-android/$PROFILE_DIR/libheaven_engine.so" "dist/jniLibs/arm64-v8a/libheaven_engine.so"
 
       - name: Upload ${{ matrix.artifact }} artifact
         uses: actions/upload-artifact@v4

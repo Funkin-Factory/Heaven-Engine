@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use dialog::{
-    CRASH_TEXT, DialogText, MISSING_FILES_TEXT, resolve_or_extract_gif, resolve_or_extract_icon,
-    show_native_crash_dialog,
+    CRASH_TEXT, DialogText, MISSING_ASSETS_TEXT, MISSING_FILES_TEXT, resolve_or_extract_gif,
+    resolve_or_extract_icon, show_native_crash_dialog,
 };
 pub use report::MissingFileLine;
 use report::{CrashContext, format_missing_files_report, generate_session_id};
@@ -50,6 +50,21 @@ pub fn should_show_crash_dialog(
         }
     }
     !is_debug_build
+}
+
+/// Decides whether to show the native GUI dialog when the base `assets/` folder is missing.
+///
+/// Shows the popup in both debug and release builds so launching a standalone binary without a
+/// terminal still surfaces the missing-folder message, unless explicitly suppressed via
+/// `HEAVEN_CRASH_DIALOG=0` / `false`.
+pub fn should_show_missing_assets_dialog(env_override: Option<&str>) -> bool {
+    if let Some(val) = env_override {
+        let v = val.trim();
+        if v == "0" || v.eq_ignore_ascii_case("false") {
+            return false;
+        }
+    }
+    true
 }
 
 /// Installs the global Heaven Engine panic/crash handler.
@@ -180,6 +195,34 @@ pub const MISSING_FILES_EXIT_CODE: i32 = 3;
 /// `AppExit`: tearing down the renderer while pipelines still compile on worker threads crashes
 /// some Vulkan drivers, and there is nothing left to save.
 pub fn fatal_missing_files(what_stopped: &str, files: &[MissingFileLine]) -> ! {
+    let env_val = std::env::var("HEAVEN_CRASH_DIALOG").ok();
+    let show_gui = should_show_crash_dialog(cfg!(debug_assertions), env_val.as_deref(), false);
+    exit_with_missing_report(MISSING_FILES_TEXT, what_stopped, files, show_gui);
+}
+
+/// Stops the game before opening the window when the base `assets/` folder is missing or
+/// incomplete, always launching the native OS popup unless suppressed with `HEAVEN_CRASH_DIALOG=0`.
+pub fn fatal_missing_assets(
+    what_stopped: &str,
+    files: &[MissingFileLine],
+    folder_missing: bool,
+) -> ! {
+    let env_val = std::env::var("HEAVEN_CRASH_DIALOG").ok();
+    let show_gui = should_show_missing_assets_dialog(env_val.as_deref());
+    let dialog_text = if folder_missing {
+        MISSING_ASSETS_TEXT
+    } else {
+        MISSING_FILES_TEXT
+    };
+    exit_with_missing_report(dialog_text, what_stopped, files, show_gui);
+}
+
+fn exit_with_missing_report(
+    dialog_text: DialogText<'_>,
+    what_stopped: &str,
+    files: &[MissingFileLine],
+    show_gui: bool,
+) -> ! {
     let meta = META.get();
     let session_id = meta.map_or("00000000-0000-4000-8000-000000000000", |m| {
         m.session_id.as_str()
@@ -191,9 +234,11 @@ pub fn fatal_missing_files(what_stopped: &str, files: &[MissingFileLine]) -> ! {
     let restart_args: Vec<String> = meta.map(|m| m.restart_args.clone()).unwrap_or_default();
     let report_text = format_missing_files_report(session_id, uptime, what_stopped, files);
 
-    let env_val = std::env::var("HEAVEN_CRASH_DIALOG").ok();
-    if should_show_crash_dialog(cfg!(debug_assertions), env_val.as_deref(), false) {
-        show_report(MISSING_FILES_TEXT, &report_text, &exe_path, &restart_args);
+    if show_gui {
+        if cfg!(debug_assertions) {
+            eprintln!("{report_text}");
+        }
+        show_report(dialog_text, &report_text, &exe_path, &restart_args);
     } else {
         eprintln!("{report_text}");
     }

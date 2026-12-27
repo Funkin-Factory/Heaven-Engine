@@ -41,6 +41,7 @@ use crate::ui::main_menu::{FREAKY_MENU_PATH, MainMenuState, MainMenuSubScreen};
 use crate::ui::menu_scripts::{MenuScriptLook, MenuScriptRuntime};
 use crate::ui::menu_shared::{ActiveScene, AppScene, MenuSharedState, play_menu_sfx};
 use crate::ui::screen_fade::ScreenFade;
+use crate::ui::script_errors::{ScriptErrorOverlay, backspace_swallowed};
 use crate::ui::sprite_fx::MenuSpriteFx;
 use crate::ui::stickers::StickerRng;
 use crate::utils::constants::{SCREEN_HEIGHT, SCREEN_WIDTH};
@@ -670,6 +671,7 @@ fn tick_mod_menu_system(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     controls: Res<Controls>,
+    error_overlay: Option<Res<ScriptErrorOverlay>>,
     app_scene: Res<AppScene>,
     mut mod_menu: ResMut<ModMenu>,
     mut fade: ResMut<ScreenFade>,
@@ -720,7 +722,8 @@ fn tick_mod_menu_system(
         ambience.step(dt_s, &mut screen.rng, &mut commands, &io);
     }
     let blocked = fade.blocks_input() || shared.pending_scene.is_some();
-    let input = MenuKeys::read(&keys, &controls, blocked);
+    let swallow_backspace = backspace_swallowed(error_overlay.as_deref());
+    let input = MenuKeys::read(&keys, &controls, blocked, swallow_backspace);
     match screen.phase {
         Phase::Open => {
             let carry = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);

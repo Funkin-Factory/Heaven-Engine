@@ -9,7 +9,7 @@ use crate::crash_handler::dialog::{resolve_or_extract_gif, resolve_or_extract_ic
 use crate::crash_handler::report::{
     CrashContext, format_uptime, format_utc_timestamp, generate_session_id,
 };
-use crate::crash_handler::should_show_crash_dialog;
+use crate::crash_handler::{should_show_crash_dialog, should_show_missing_assets_dialog};
 use std::backtrace::Backtrace;
 use std::time::Duration;
 
@@ -21,6 +21,16 @@ fn debug_builds_suppress_crash_dialog_unless_forced() {
 
     assert!(should_show_crash_dialog(false, None, false));
     assert!(!should_show_crash_dialog(false, Some("0"), false));
+}
+
+#[test]
+fn missing_assets_dialog_shows_by_default_unless_suppressed() {
+    assert!(should_show_missing_assets_dialog(None));
+    assert!(should_show_missing_assets_dialog(Some("1")));
+    assert!(should_show_missing_assets_dialog(Some("true")));
+    assert!(!should_show_missing_assets_dialog(Some("0")));
+    assert!(!should_show_missing_assets_dialog(Some("false")));
+    assert!(!should_show_missing_assets_dialog(Some(" FALSE ")));
 }
 
 #[test]

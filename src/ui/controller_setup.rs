@@ -138,6 +138,7 @@ fn tick_controller_setup_system(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     controls: Res<Controls>,
+    error_overlay: Option<Res<crate::ui::script_errors::ScriptErrorOverlay>>,
     app_scene: Res<AppScene>,
     mut menu: ResMut<MainMenuState>,
     mut state: ResMut<ControllerSetupState>,
@@ -225,8 +226,10 @@ fn tick_controller_setup_system(
     let left = hit(Action::UiLeft, &[KeyCode::ArrowLeft, KeyCode::KeyA]);
     let right = hit(Action::UiRight, &[KeyCode::ArrowRight, KeyCode::KeyD]);
     let accept = hit(Action::Accept, &[KeyCode::Enter, KeyCode::Space]);
-    let back = hit(Action::Back, &[KeyCode::Escape]);
-    let clear = keys.just_pressed(KeyCode::Backspace) || keys.just_pressed(KeyCode::Delete);
+    let swallowed_bksp = crate::ui::script_errors::backspace_swallowed(error_overlay.as_deref());
+    let back = !swallowed_bksp && hit(Action::Back, &[KeyCode::Escape]);
+    let clear = !swallowed_bksp
+        && (keys.just_pressed(KeyCode::Backspace) || keys.just_pressed(KeyCode::Delete));
 
     let rows = setup_rows();
     let count = rows.len();

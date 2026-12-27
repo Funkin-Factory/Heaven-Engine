@@ -5,6 +5,7 @@ pub mod controls;
 pub mod cursor;
 pub mod gamepad;
 pub mod precise;
+pub mod scroll;
 pub mod turbo;
 
 pub use controls::{
@@ -12,3 +13,4 @@ pub use controls::{
 };
 pub use cursor::CursorState;
 pub use precise::PreciseInputManager;
+pub use scroll::MouseWheelAccumulator;

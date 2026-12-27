@@ -408,6 +408,15 @@ pub struct MainMenuQueries<'w, 's> {
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct MainMenuInputParams<'w, 's> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    controls: Res<'w, Controls>,
+    wheel: MessageReader<'w, 's, bevy::input::mouse::MouseWheel>,
+    wheel_acc: Local<'s, crate::input::MouseWheelAccumulator>,
+    error_overlay: Option<Res<'w, crate::ui::script_errors::ScriptErrorOverlay>>,
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct MainMenuScriptParams<'w> {
     look: Option<ResMut<'w, super::menu_scripts::MenuScriptLook>>,
     runtime: Option<ResMut<'w, super::menu_scripts::MenuScriptRuntime>>,
@@ -447,8 +456,7 @@ pub fn tick_main_menu_system(
     mods: Res<ModRegistry>,
     asset_server: Res<AssetServer>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    controls: Res<Controls>,
+    mut input: MainMenuInputParams,
     preferences: Option<Res<crate::core::preferences::UserPreferences>>,
     device_caps: Option<Res<DeviceCapabilities>>,
     quick_panel: Option<Res<crate::ui::QuickPanelState>>,
@@ -460,6 +468,8 @@ pub fn tick_main_menu_system(
 ) {
     let look = scripts.look.as_deref();
     if app_scene.current != ActiveScene::MainMenu {
+        input.wheel.clear();
+        input.wheel_acc.reset();
         if menu.active {
             cleanup_main_menu(&mut commands, &mut menu, &queries.entities);
             shared.request_heap_trim();
@@ -653,31 +663,46 @@ pub fn tick_main_menu_system(
     }
     // Fading out to a song, or the screen is still loading: nothing else can be chosen.
     if shared.pending_scene.is_some() || scripts.fade.as_deref().is_some_and(|f| f.blocks_input()) {
+        input.wheel.clear();
+        input.wheel_acc.reset();
         return;
     }
 
     if quick_panel.is_some_and(|qp| qp.is_open()) {
+        input.wheel.clear();
+        input.wheel_acc.reset();
         return;
     }
 
-    let up_hit = controls.just_pressed(&keys, Action::UiUp)
+    let keys = &input.keys;
+    let controls = &input.controls;
+    let swallowed_bksp =
+        crate::ui::script_errors::backspace_swallowed(input.error_overlay.as_deref());
+
+    let up_hit = controls.just_pressed(keys, Action::UiUp)
         || keys.just_pressed(KeyCode::ArrowUp)
         || keys.just_pressed(KeyCode::KeyW);
-    let down_hit = controls.just_pressed(&keys, Action::UiDown)
+    let down_hit = controls.just_pressed(keys, Action::UiDown)
         || keys.just_pressed(KeyCode::ArrowDown)
         || keys.just_pressed(KeyCode::KeyS);
-    let left_hit = controls.just_pressed(&keys, Action::UiLeft)
+    let left_hit = controls.just_pressed(keys, Action::UiLeft)
         || keys.just_pressed(KeyCode::ArrowLeft)
         || keys.just_pressed(KeyCode::KeyA);
-    let right_hit = controls.just_pressed(&keys, Action::UiRight)
+    let right_hit = controls.just_pressed(keys, Action::UiRight)
         || keys.just_pressed(KeyCode::ArrowRight)
         || keys.just_pressed(KeyCode::KeyD);
-    let accept_hit = controls.just_pressed(&keys, Action::Accept)
+    let accept_hit = controls.just_pressed(keys, Action::Accept)
         || keys.just_pressed(KeyCode::Enter)
+        || keys.just_pressed(KeyCode::NumpadEnter)
         || keys.just_pressed(KeyCode::Space);
-    let back_hit = controls.just_pressed(&keys, Action::Back)
+    let back_hit = controls.just_pressed(keys, Action::Back)
         || keys.just_pressed(KeyCode::Escape)
-        || keys.just_pressed(KeyCode::Backspace);
+        || (!swallowed_bksp && keys.just_pressed(KeyCode::Backspace));
+
+    if menu.sub_screen != MainMenuSubScreen::FreeplaySelect {
+        input.wheel.clear();
+        input.wheel_acc.reset();
+    }
 
     let vslice_view = menu.sub_screen == MainMenuSubScreen::FreeplaySelect
         && scripts
@@ -808,9 +833,13 @@ pub fn tick_main_menu_system(
                     .as_deref()
                     .is_some_and(|m| m.replays_open)
             {
+                input.wheel.clear();
+                input.wheel_acc.reset();
                 return;
             }
             if menu.freeplay_inst_select.is_some() {
+                input.wheel.clear();
+                input.wheel_acc.reset();
                 freeplay_confirm::update_instrumental_select(
                     &mut commands,
                     &mods,
@@ -823,6 +852,7 @@ pub fn tick_main_menu_system(
                 return;
             }
             let dt_s = time.delta_secs().min(0.1);
+            let scroll_steps = input.wheel_acc.drain_steps(&mut input.wheel);
             let vslice_model = scripts
                 .freeplay_model
                 .as_deref_mut()
@@ -834,17 +864,23 @@ pub fn tick_main_menu_system(
             let mut chosen = None;
             let mut random = false;
             if let Some(model) = vslice_model {
-                let up_held = controls.pressed(&keys, Action::UiUp)
+                let up_held = controls.pressed(keys, Action::UiUp)
                     || keys.any_pressed([KeyCode::ArrowUp, KeyCode::KeyW]);
-                let down_held = controls.pressed(&keys, Action::UiDown)
+                let down_held = controls.pressed(keys, Action::UiDown)
                     || keys.any_pressed([KeyCode::ArrowDown, KeyCode::KeyS]);
                 let step = model
                     .hold_scroll
                     .update(up_held != down_held, up_hit != down_hit, dt_s);
-                if step {
+                let key_delta = if step {
                     let up = if up_hit != down_hit { up_hit } else { up_held };
+                    if up { -1 } else { 1 }
+                } else {
+                    0
+                };
+                let delta = key_delta + scroll_steps;
+                if delta != 0 {
                     let mut song_idx = menu.song_idx;
-                    model.step_selection(&mut song_idx, if up { -1 } else { 1 });
+                    model.step_selection(&mut song_idx, delta);
                     menu.song_idx = song_idx;
                     moved = true;
                 }
@@ -870,17 +906,21 @@ pub fn tick_main_menu_system(
                     Some(l) => menu.freeplay_visible_sorted(l),
                     None => menu.freeplay_visible(),
                 };
-                if (up_hit || down_hit) && !visible.is_empty() {
+                let key_delta = if up_hit {
+                    -1
+                } else if down_hit {
+                    1
+                } else {
+                    0
+                };
+                let delta = key_delta + scroll_steps;
+                if delta != 0 && !visible.is_empty() {
                     let pos = visible
                         .iter()
                         .position(|&i| i == menu.song_idx)
                         .unwrap_or(0);
-                    let count = visible.len();
-                    let next = if up_hit {
-                        (pos + count - 1) % count
-                    } else {
-                        (pos + 1) % count
-                    };
+                    let count = visible.len() as isize;
+                    let next = (pos as isize + delta).rem_euclid(count) as usize;
                     if let Some(&song) = visible.get(next) {
                         menu.song_idx = song;
                     }
@@ -1021,6 +1061,7 @@ pub fn tick_main_menu_system(
                 menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, SCROLL_SFX_PATH, 0.7);
             } else if let Some(lane) = keybind_lane
+                && !swallowed_bksp
                 && keys.just_pressed(KeyCode::Backspace)
             {
                 if let Some(p) = preferences.as_deref() {
@@ -1036,6 +1077,7 @@ pub fn tick_main_menu_system(
                 menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, SCROLL_SFX_PATH, 0.7);
             } else if let Some((mod_id, key)) = &mod_key
+                && !swallowed_bksp
                 && keys.just_pressed(KeyCode::Backspace)
             {
                 if let Some(p) = preferences.as_deref() {

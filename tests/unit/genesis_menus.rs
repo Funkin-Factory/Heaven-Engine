@@ -3,7 +3,10 @@
 
 use bevy::prelude::*;
 
-use crate::play::pausesunscene::{format_song_time, menu_target_coords};
+use crate::play::pausesunscene::{
+    MenuSlideDir, PauseMenuAction, PauseSubSceneState, build_menu_entries, format_song_time,
+    format_submenu_label, menu_target_coords,
+};
 use crate::ui::AppScene;
 use crate::ui::freeplay_menu::flicker_alpha;
 use crate::ui::genesis_style::{flx, lerp_rgb, parse_hex_rgb, pixel_snapped_center, week_rgb};
@@ -457,4 +460,51 @@ fn screen_fade_covers_waits_while_held_and_reveals() {
     assert!(!fade.blocks_input());
     fade.step(0.6);
     assert_eq!(fade.pose(), None);
+}
+
+#[test]
+fn pause_menu_submenus_format_suffix_and_stack_transitions() {
+    use crate::play::scene::PlayState;
+    use crate::play::types::{PauseMode, PlayStateParams};
+
+    assert_eq!(
+        format_submenu_label("Change Difficulty", true),
+        "Change Difficulty >"
+    );
+    assert_eq!(format_submenu_label("Custom >", true), "Custom >");
+    assert_eq!(format_submenu_label("Resume", false), "Resume");
+
+    let state = PlayState::new(PlayStateParams::default());
+    let normal = build_menu_entries(PauseMode::Standard, &state, false, None);
+    assert!(
+        !normal
+            .iter()
+            .any(|(_, a)| *a == PauseMenuAction::RestartReplay)
+    );
+    assert!(normal.iter().any(|(label, a)| {
+        label == "Change Difficulty >" && *a == PauseMenuAction::OpenSubmenu(PauseMode::Difficulty)
+    }));
+
+    let replay = build_menu_entries(PauseMode::Standard, &state, true, None);
+    let restart_song_idx = replay
+        .iter()
+        .position(|(_, a)| *a == PauseMenuAction::RestartSong)
+        .expect("Restart Song present");
+    assert_eq!(
+        replay[restart_song_idx + 1],
+        ("Restart Replay".to_string(), PauseMenuAction::RestartReplay)
+    );
+
+    let mut pause = PauseSubSceneState::default();
+    pause.enter_submenu(PauseMode::Difficulty);
+    assert_eq!(
+        pause.test_nav_state(),
+        (PauseMode::Difficulty, 0, MenuSlideDir::RightToLeft)
+    );
+    assert!(pause.exit_submenu());
+    assert_eq!(
+        pause.test_nav_state(),
+        (PauseMode::Standard, 0, MenuSlideDir::LeftToRight)
+    );
+    assert!(!pause.exit_submenu());
 }

@@ -9,11 +9,16 @@ History before this file exists only in `git log`.
 
 ### Added
 
-- CI (`.github/workflows/build.yml`): added an `android` build target (`arm64-v8a` / `aarch64-linux-android` via `cargo-ndk` building `libheaven_engine.so` as `cdylib`, uploaded as the `heaven-android` artifact) alongside `windows` and `linux`, and scoped `Swatinem/rust-cache@v2` keys by platform and profile (`debug` / `release`) with `ANDROID_NDK_HOME` tracked in `env-vars`.
 - Mod menu (V-Slice's `ModMenuState` from `preview/public-playtest`), opened from the QuickPanel or Options > Mods: turns mods on and off with the mods they need, orders them with `Ctrl` + up/down, and applies the list by electrocuting the characters in the chairs, which each mod can replace (`ui/mods/characters/mod-bf` and `mod-gf`). See `docs/MOD-MENU.md`. Not included: drag and drop, zip files, one-click downloads, mouse.
 - `mods.json` in the user data folder holds which mods are enabled and their order; it is written by the mod menu and replaces `enabled` and `priority` of the `mod.toml` of the mods it lists. Without the file nothing changes.
 - Menu scripts: `menu_state()` and `on_state_change_end` report `"mods"` in the mod menu, and the editor bridge's `open_menu` accepts it.
 - Freeplay DJ: the idle animations of V-Slice. After 60 s without a key the DJ plays `idleEasterEgg` (Boyfriend and Pico), and after 120 s more Boyfriend watches cartoons on TV, with the music lowered. Any key restarts the count.
+- Freeplay & Pause menu mouse wheel scrolling (`core::input::scroll::MouseWheelAccumulator`), capping discrete line notches to one item per tick (even on Windows `±3`-line wheels) and accumulating pixel deltas for trackpads.
+- Pause menu submenus & replay restart (`play::pausesunscene`):
+  - Extensible submenu stack (`PauseSubSceneState::enter_submenu` / `exit_submenu`, `PauseMenuAction::OpenSubmenu` / `BackSubmenu`) where submenu items automatically carry a ` >` suffix (e.g. `CHANGE DIFFICULTY >`) and slide right-to-left on entry and left-to-right when backing out via `Backspace`, `Escape`, `Action::Back`, or `Back`.
+  - `Restart Replay` entry placed directly below `Restart Song` while watching a replay (restarts the replay from the beginning, while `Restart Song` returns to manual play).
+- 16:9 menu letterboxing (`ui::menu_shared::sync_menu_letterbox_system`): keeps the `1280x720` aspect ratio with black side or top/bottom bars across menu scenes (`Title`, `MainMenu`, `Results`, loading, stickers, sound tray) when the window aspect ratio differs.
+- CI (`.github/workflows/build.yml`): scoped `Swatinem/rust-cache@v2` keys by platform and profile (`debug` / `release`) with `cache-on-failure: "true"` (removed the Android build target).
 - Scripting: a prop spawned or moved (`prop_z`) to a z beyond -1000..1000, where no camera draws it, logs a warning naming the prop; QT: Rewired's outros and flashes used V-Slice `zIndex` values such as 99999 as z and were silently invisible.
 - `char_attach_atlas(target, id, symbol, path, true)` hides what the placeholder symbol draws itself (V-Slice scripts hide it by hand; QT: Rewired's CG5 showed a second, red guide mouth).
 - Scripting: `copy_shader(from, to)` gives a target the built-in sprite shader (drop shadow,
@@ -614,6 +619,10 @@ History before this file exists only in `git log`.
 - The volume tray hides after a second at volume 0 or muted too; like V-Slice, it stayed on screen until there was sound again.
 - A retry puts the HUD back in one frame, to what the scripts left when the song loaded (`on_create`, `on_song_loaded`): whole-HUD fade, element opacity and lanes. Before, the lanes were shown at once, the health bar, icons and score kept the opacity of the last attempt, and songs that start with the HUD hidden (QT: Rewired's Obliterated Erect) showed parts of it until `on_song_start` hid them, after the 0.5 s retry pause.
 - A retry cancels script tweens on lanes and on the HUD camera; a fade left from the last attempt kept changing what the retry had reset.
+- Results screen after watching a replay (`play::plugin::resolve_results_replay_path`): preserves the watched replay's path in `ResultsParams::replay` (when not in story mode) so `[R] Watch replay` works again after a replay finishes.
+- Pause menu (`play::pausesunscene`): `Enter` / `NumpadEnter` reliably confirm the selected option, and per-frame idle work was trimmed (background/metadata updates settle cleanly, `AlphabetText` alpha only updates on change, and the scroll SFX handle is cached).
+- Error/log overlay `Backspace` priority: ordered `update_script_error_overlay` after `inject_gamepad_actions` and checked `backspace_swallowed` across menus (Pause, Main Menu, Mod Menu, Freeplay replay list, Options, Controller Setup, Character Select, Title) so `Backspace` dismisses an open log/error banner without also backing out of a menu.
+- Missing base `assets/` folder (`check_base_assets` / `crash_handler::fatal_missing_assets`): now always shows the native OS popup window ("Missing assets folder", naming the expected `assets` path beside the executable) even in debug builds unless `HEAVEN_CRASH_DIALOG=0`, instead of only printing to stderr and exiting silently when launched without a terminal.
 - The Erect/Nightmare health scripts were missing from the assets revision the repository pinned, so a fresh clone had no extra drain and CI failed; the `assets` submodule now points at the one that has them.
 - A retry fires the chart's song events again, as V-Slice's `resetSong` re-arms them; they stayed spent after the first attempt (QT: Rewired's saws never came back).
 - Rating and combo popups no longer stay frozen over the Game Over screen: V-Slice stops drawing the PlayState under it.

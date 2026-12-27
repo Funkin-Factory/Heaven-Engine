@@ -229,6 +229,7 @@ fn check_base_assets() {
     if missing.is_empty() {
         return;
     }
+    let folder_missing = !assets_dir.is_dir();
     let files: Vec<crash_handler::MissingFileLine> = missing
         .iter()
         .map(|dir| crash_handler::MissingFileLine {
@@ -237,14 +238,28 @@ fn check_base_assets() {
             reason: "folder not found".to_string(),
         })
         .collect();
-    crash_handler::fatal_missing_files(
-        &format!(
-            "The game's assets folder is missing or incomplete: {}\n\
-             Set HEAVEN_ASSETS_DIR or put the 'assets' folder next to the executable.",
+    let message = if folder_missing {
+        let beside_exe = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("assets")));
+        match beside_exe {
+            Some(path) => format!(
+                "The 'assets' folder is missing next to the executable (expected at: {}).\n\
+                 Put the 'assets' folder next to the executable or set HEAVEN_ASSETS_DIR.",
+                path.display()
+            ),
+            None => "The 'assets' folder is missing.\n\
+                     Put the 'assets' folder next to the executable or set HEAVEN_ASSETS_DIR."
+                .to_string(),
+        }
+    } else {
+        format!(
+            "The game's assets folder is incomplete: {}\n\
+             Set HEAVEN_ASSETS_DIR or restore the missing subfolders next to the executable.",
             assets_dir.display()
-        ),
-        &files,
-    );
+        )
+    };
+    crash_handler::fatal_missing_assets(&message, &files, folder_missing);
 }
 
 /// Environment variables through which a user (or launcher) picks Vulkan drivers. When any

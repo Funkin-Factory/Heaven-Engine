@@ -264,7 +264,7 @@ struct LiveSticker {
 struct StickerVisual;
 
 #[derive(Component)]
-struct StickerCamera;
+pub(crate) struct StickerCamera;
 
 /// The running sticker transition. Start it with [`StickerTransition::start`]; once
 /// [`StickerTransition::take_covered`] reports the screen covered, change the scene and call

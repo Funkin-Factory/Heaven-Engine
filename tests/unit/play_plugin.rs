@@ -1579,3 +1579,31 @@ fn popups_on_screen_go_away_on_game_over() {
     assert!(!world.get::<PopupVisual>(popup).unwrap().active);
     assert_eq!(world.get::<Visibility>(popup), Some(&Visibility::Hidden));
 }
+
+#[test]
+fn results_replay_path_falls_back_to_active_watched_replay() {
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    let watched = Arc::new(crate::play::replay::LoadedReplay {
+        path: PathBuf::from("replays/bopeebo/run.hrp"),
+        replay: crate::play::replay::Replay {
+            header: Default::default(),
+            keys: Vec::new(),
+            notes: Vec::new(),
+        },
+    });
+    // Recorded replay wins when present; watched replay is preserved when not story mode.
+    assert_eq!(
+        resolve_results_replay_path(Some(Path::new("recorded.hrp")), Some(&watched), false),
+        Some(PathBuf::from("recorded.hrp"))
+    );
+    assert_eq!(
+        resolve_results_replay_path(None, Some(&watched), false),
+        Some(PathBuf::from("replays/bopeebo/run.hrp"))
+    );
+    assert_eq!(
+        resolve_results_replay_path(None, Some(&watched), true),
+        None
+    );
+}

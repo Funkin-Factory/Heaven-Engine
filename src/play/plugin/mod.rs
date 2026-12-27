@@ -305,10 +305,13 @@ impl Plugin for PlayPlugin {
                 },
             ))
             .add_systems(Startup, (spawn_script_error_overlay, setup_play_scene))
-            // Every scene: missing files are shown in the menus too.
+            // Every scene: missing files are shown in the menus too (after controller injection so
+            // Backspace dismissal intercepts controller Back presses as well).
             .add_systems(
                 PreUpdate,
-                update_script_error_overlay.after(bevy::input::InputSystems),
+                update_script_error_overlay
+                    .after(bevy::input::InputSystems)
+                    .after(crate::core::input::gamepad::inject_gamepad_actions),
             )
             // After the controller bridge (it presses keys) and the error panel (it takes
             // Backspace and S): the replay sees, or replaces, the keys the song will read.
@@ -592,7 +595,11 @@ fn manage_play_scene_transitions(
             if !results.fade_out(&mut commands, dt, &mut state) {
                 return;
             }
-            results.request.pending = Some(results_params(&state, &playlist));
+            results.request.pending = Some(results_params(
+                &state,
+                &playlist,
+                results.replay_player.current().map(std::sync::Arc::as_ref),
+            ));
             app_scene.exit_to_menu_requested = true;
         } else if !app_scene.started_from_cli {
             app_scene.return_screen = if playlist.is_story_mode {
@@ -858,10 +865,26 @@ fn sync_results_fade_overlay(
     }
 }
 
+/// Picks the replay path passed to the results screen: a newly recorded replay, or the replay
+/// that was just watched so the viewer can replay it again from the results screen.
+pub(crate) fn resolve_results_replay_path(
+    last_replay: Option<&std::path::Path>,
+    active_replay: Option<&super::replay::LoadedReplay>,
+    is_story_mode: bool,
+) -> Option<std::path::PathBuf> {
+    if is_story_mode {
+        return None;
+    }
+    last_replay
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| active_replay.map(|r| r.path.clone()))
+}
+
 /// Results of the song (or the whole level in story mode) that just ended.
 fn results_params(
     state: &PlayState,
     playlist: &PlayStatePlaylist,
+    active_replay: Option<&super::replay::LoadedReplay>,
 ) -> crate::ui::results::ResultsParams {
     let chart = &state.chart;
     let (score, tallies, lazer_accuracy) = if playlist.is_story_mode {
@@ -906,10 +929,11 @@ fn results_params(
         new_highscore: playlist.new_highscore,
         previous_rank: playlist.previous_rank,
         // Story results are the whole level; a replay is one song.
-        replay: playlist
-            .last_replay
-            .clone()
-            .filter(|_| !playlist.is_story_mode),
+        replay: resolve_results_replay_path(
+            playlist.last_replay.as_deref(),
+            active_replay,
+            playlist.is_story_mode,
+        ),
     }
 }
 

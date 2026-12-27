@@ -5,11 +5,12 @@ use crate::core::audio::backend::{
     AudioPlayer, AudioSink, AudioSinkPlayback, PlaybackMode, PlaybackSettings, Volume,
 };
 use bevy::app::AppExit;
+use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use bevy::window::PrimaryWindow;
 
-use crate::input::{Action, Controls};
+use crate::input::{Action, Controls, MouseWheelAccumulator};
 use crate::mods::ModRegistry;
 use crate::utils::alphabet::{
     AlphabetChar, AlphabetFontCache, AlphabetText, AtlasFont, set_alphabet_text_alpha,
@@ -27,11 +28,12 @@ use super::components::{
     CharterCyclePhase, MENU_BASE_X_FLX, MENU_NUDGE_X_FLX, MENU_SCROLL_SOUND_PATH,
     MENU_SCROLL_SOUND_VOLUME, MENU_SPACING_Y_FLX, MENU_STEP_X_FLX, MENU_TEXT_SCALE,
     MENU_TWEEN_DURATION_S, MENU_UNSELECTED_ALPHA, META_FONT_PX, META_LINE_PX,
-    META_TWEEN_DURATION_S, MUSIC_FADE_IN_TIME_S, MUSIC_FINAL_VOLUME, OFFSET_FAST_DELAY_S,
-    OFFSET_FAST_RATE_MS_PER_S, OFFSET_MAX_MS, OFFSET_MIN_MS, PAUSE_BG_Z, PAUSE_CAMERA_ORDER,
-    PAUSE_MENU_Z, PAUSE_META_Z, PauseBackgroundVisual, PauseMenuAction, PauseMenuEntryVisual,
-    PauseMetadataItem, PauseMusicAudio, PauseOverlayCamera, PauseSubSceneEntity,
-    PauseSubSceneState, pause_render_layer,
+    META_TWEEN_DURATION_S, MUSIC_FADE_IN_TIME_S, MUSIC_FINAL_VOLUME, MenuSlideDir,
+    OFFSET_FAST_DELAY_S, OFFSET_FAST_RATE_MS_PER_S, OFFSET_MAX_MS, OFFSET_MIN_MS, PAUSE_BG_Z,
+    PAUSE_CAMERA_ORDER, PAUSE_MENU_Z, PAUSE_META_Z, PauseBackgroundVisual, PauseMenuAction,
+    PauseMenuEntryVisual, PauseMenuExitingEntry, PauseMetadataItem, PauseMusicAudio,
+    PauseOverlayCamera, PauseSubSceneEntity, PauseSubSceneState, SUBMENU_SLIDE_DURATION_S,
+    SUBMENU_SLIDE_OFFSET_X_FLX, pause_render_layer,
 };
 
 fn resolve_asset(mods: Option<&ModRegistry>, rel: &str) -> String {
@@ -114,35 +116,76 @@ fn flx_to_world(x_flx: f32, y_flx: f32, z: f32) -> Vec3 {
     Vec3::new(-SCREEN_WIDTH * 0.5 + x_flx, SCREEN_HEIGHT * 0.5 - y_flx, z)
 }
 
-fn build_menu_entries(
+/// Formats a pause menu item label, appending ` >` for submenu entries.
+pub(crate) fn format_submenu_label(label: &str, is_submenu: bool) -> String {
+    let trimmed = label.trim_end();
+    if is_submenu && !trimmed.ends_with('>') {
+        format!("{trimmed} >")
+    } else {
+        label.to_string()
+    }
+}
+
+struct PauseMenuItemSpec {
+    label: String,
+    action: PauseMenuAction,
+}
+
+impl PauseMenuItemSpec {
+    fn item(label: impl Into<String>, action: PauseMenuAction) -> Self {
+        Self {
+            label: label.into(),
+            action,
+        }
+    }
+
+    fn submenu(label: &str, target_mode: PauseMode) -> Self {
+        Self {
+            label: format_submenu_label(label, true),
+            action: PauseMenuAction::OpenSubmenu(target_mode),
+        }
+    }
+}
+
+pub(crate) fn build_menu_entries(
     mode: PauseMode,
     state: &PlayState,
+    is_replay: bool,
     mods: Option<&ModRegistry>,
 ) -> Vec<(String, PauseMenuAction)> {
-    match mode {
+    let specs: Vec<PauseMenuItemSpec> = match mode {
         PauseMode::Standard => {
             let mut entries = vec![
-                ("Resume".to_string(), PauseMenuAction::Resume),
-                ("Restart Song".to_string(), PauseMenuAction::RestartSong),
-                (
-                    "Change Difficulty".to_string(),
-                    PauseMenuAction::SwitchMode(PauseMode::Difficulty),
-                ),
+                PauseMenuItemSpec::item("Resume", PauseMenuAction::Resume),
+                PauseMenuItemSpec::item("Restart Song", PauseMenuAction::RestartSong),
             ];
+            if is_replay {
+                entries.push(PauseMenuItemSpec::item(
+                    "Restart Replay",
+                    PauseMenuAction::RestartReplay,
+                ));
+            }
+            entries.push(PauseMenuItemSpec::submenu(
+                "Change Difficulty",
+                PauseMode::Difficulty,
+            ));
             if !state.is_practice_mode {
-                entries.push((
-                    "Enable Practice Mode".to_string(),
+                entries.push(PauseMenuItemSpec::item(
+                    "Enable Practice Mode",
                     PauseMenuAction::EnablePracticeMode,
                 ));
             }
-            entries.push(("Exit to Menu".to_string(), PauseMenuAction::ExitToMenu));
+            entries.push(PauseMenuItemSpec::item(
+                "Exit to Menu",
+                PauseMenuAction::ExitToMenu,
+            ));
             entries
         }
         PauseMode::Charting => vec![
-            ("Resume".to_string(), PauseMenuAction::Resume),
-            ("Restart Song".to_string(), PauseMenuAction::RestartSong),
-            (
-                "Return to Chart Editor".to_string(),
+            PauseMenuItemSpec::item("Resume", PauseMenuAction::Resume),
+            PauseMenuItemSpec::item("Restart Song", PauseMenuAction::RestartSong),
+            PauseMenuItemSpec::item(
+                "Return to Chart Editor",
                 PauseMenuAction::ReturnToChartEditor,
             ),
         ],
@@ -152,40 +195,35 @@ fn build_menu_entries(
                 for diff in
                     list_song_difficulties_in(m, &state.chart.song_id, &state.current_difficulty)
                 {
-                    entries.push((
+                    entries.push(PauseMenuItemSpec::item(
                         to_title_case(&diff),
                         PauseMenuAction::ChangeDifficulty(diff),
                     ));
                 }
             }
-            entries.push((
-                "Back".to_string(),
-                PauseMenuAction::SwitchMode(PauseMode::Standard),
+            entries.push(PauseMenuItemSpec::item(
+                "Back",
+                PauseMenuAction::BackSubmenu,
             ));
             entries
         }
         PauseMode::Conversation => vec![
-            ("Resume".to_string(), PauseMenuAction::Resume),
-            (
-                "Skip Dialogue".to_string(),
-                PauseMenuAction::SkipConversation,
-            ),
-            (
-                "Restart Dialogue".to_string(),
-                PauseMenuAction::RestartConversation,
-            ),
-            ("Exit to Menu".to_string(), PauseMenuAction::ExitToMenu),
+            PauseMenuItemSpec::item("Resume", PauseMenuAction::Resume),
+            PauseMenuItemSpec::item("Skip Dialogue", PauseMenuAction::SkipConversation),
+            PauseMenuItemSpec::item("Restart Dialogue", PauseMenuAction::RestartConversation),
+            PauseMenuItemSpec::item("Exit to Menu", PauseMenuAction::ExitToMenu),
         ],
         PauseMode::Cutscene => vec![
-            ("Resume".to_string(), PauseMenuAction::Resume),
-            ("Skip Cutscene".to_string(), PauseMenuAction::SkipCutscene),
-            (
-                "Restart Cutscene".to_string(),
-                PauseMenuAction::RestartCutscene,
-            ),
-            ("Exit to Menu".to_string(), PauseMenuAction::ExitToMenu),
+            PauseMenuItemSpec::item("Resume", PauseMenuAction::Resume),
+            PauseMenuItemSpec::item("Skip Cutscene", PauseMenuAction::SkipCutscene),
+            PauseMenuItemSpec::item("Restart Cutscene", PauseMenuAction::RestartCutscene),
+            PauseMenuItemSpec::item("Exit to Menu", PauseMenuAction::ExitToMenu),
         ],
-    }
+    };
+    specs
+        .into_iter()
+        .map(|spec| (spec.label, spec.action))
+        .collect()
 }
 
 /// Genesis Engine layout: the selected entry on the vertical centre, the others stepping left
@@ -240,22 +278,39 @@ fn spawn_pause_menu_entries(
     asset_server: &AssetServer,
     layouts: &mut Assets<TextureAtlasLayout>,
     font_cache: &mut AlphabetFontCache,
+    slide_dir: MenuSlideDir,
 ) {
-    let entries = build_menu_entries(pause.mode, state, mods);
-    pause.current_entry = 0;
+    let entries = build_menu_entries(pause.mode, state, pause.is_replay, mods);
     pause.entry_count = entries.len();
+    pause.current_entry = pause
+        .pending_initial_entry
+        .min(pause.entry_count.saturating_sub(1));
+    pause.pending_initial_entry = 0;
 
     let Some(font_data) = font_cache.get_or_load(AtlasFont::Bold, mods, asset_server, layouts)
     else {
         return;
     };
     let layer = pause_render_layer();
+    let enter_offset_x = match slide_dir {
+        MenuSlideDir::None => 0.0,
+        MenuSlideDir::RightToLeft => SUBMENU_SLIDE_OFFSET_X_FLX,
+        MenuSlideDir::LeftToRight => -SUBMENU_SLIDE_OFFSET_X_FLX,
+    };
+    let (tween_elapsed_s, tween_duration_s) = match slide_dir {
+        MenuSlideDir::None => (MENU_TWEEN_DURATION_S, MENU_TWEEN_DURATION_S),
+        MenuSlideDir::RightToLeft | MenuSlideDir::LeftToRight => (0.0, SUBMENU_SLIDE_DURATION_S),
+    };
 
     for (idx, (label, action)) in entries.into_iter().enumerate() {
-        // Entries appear in place (no slide-in), as in Genesis Engine.
-        let (target_x, target_y) = menu_target_coords(idx, 0);
-        let (initial_x, initial_y) = (target_x, target_y);
-        let alpha = if idx == 0 { 1.0 } else { MENU_UNSELECTED_ALPHA };
+        let (target_x, target_y) = menu_target_coords(idx, pause.current_entry);
+        let initial_x = target_x + enter_offset_x;
+        let initial_y = target_y;
+        let alpha = if idx == pause.current_entry {
+            1.0
+        } else {
+            MENU_UNSELECTED_ALPHA
+        };
 
         let ent = spawn_alphabet_text(
             commands,
@@ -278,8 +333,10 @@ fn spawn_pause_menu_entries(
                 target_y_flx: target_y,
                 current_x_flx: initial_x,
                 current_y_flx: initial_y,
-                tween_elapsed_s: MENU_TWEEN_DURATION_S,
+                tween_elapsed_s,
+                tween_duration_s,
                 alpha,
+                last_alpha: alpha,
                 nudge_back: false,
             },
         ));
@@ -301,13 +358,15 @@ pub(super) fn sync_pause_subscene(
     app_scene: Option<Res<crate::ui::AppScene>>,
     state: Res<PlayState>,
     mods: Option<Res<ModRegistry>>,
+    replay_player: Option<Res<crate::play::replay::ReplayPlayer>>,
     asset_server: Res<AssetServer>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     mut font_cache: ResMut<AlphabetFontCache>,
     mut pause: ResMut<PauseSubSceneState>,
     entities: Query<Entity, With<PauseSubSceneEntity>>,
     mut pause_cameras: Query<(Entity, &mut Camera), With<PauseOverlayCamera>>,
-    menu_entries: Query<Entity, With<PauseMenuEntryVisual>>,
+    menu_entries: Query<(Entity, &PauseMenuEntryVisual)>,
+    exiting_entries: Query<Entity, With<PauseMenuExitingEntry>>,
     mut meta_texts: Query<(&PauseMetadataItem, &mut Text2d, &mut Visibility)>,
 ) {
     let in_play = app_scene
@@ -334,18 +393,26 @@ pub(super) fn sync_pause_subscene(
     };
 
     let mods_ref = mods.as_deref();
+    let is_replay = replay_player
+        .as_deref()
+        .is_some_and(crate::play::replay::ReplayPlayer::is_active);
 
     if !pause.active {
         let (artist_label, charter_label) = extract_artist_and_charter(&state.chart.credits);
+        let scroll_sfx = Some(asset_server.load(resolve_asset(mods_ref, MENU_SCROLL_SOUND_PATH)));
         *pause = PauseSubSceneState {
             active: true,
             mode: requested_mode,
+            submenu_stack: Vec::new(),
             current_entry: 0,
             entry_count: 0,
+            pending_initial_entry: 0,
+            pending_transition: MenuSlideDir::None,
             just_opened: true,
             allow_input: true,
             debug_hidden: false,
             bg_elapsed_s: 0.0,
+            bg_settled: false,
             charter_phase: CharterCyclePhase::WaitingToFadeOut,
             // Only cycle artist/charter when the chart names a charter.
             charter_timer_s: if charter_label == "Charter: Unknown" {
@@ -360,6 +427,8 @@ pub(super) fn sync_pause_subscene(
             last_offset_press_s: 0.0,
             needs_menu_rebuild: false,
             music_was_focused: true,
+            is_replay,
+            scroll_sfx,
         };
 
         let layer = pause_render_layer();
@@ -506,6 +575,7 @@ pub(super) fn sync_pause_subscene(
                     target_y_flx: spec.y_flx,
                     delay_s: 0.0,
                     elapsed_s: 0.0,
+                    settled: false,
                     is_practice_only: spec.practice,
                     is_artist_slot: spec.artist,
                     is_deaths_slot: spec.deaths,
@@ -523,14 +593,43 @@ pub(super) fn sync_pause_subscene(
             &asset_server,
             &mut layouts,
             &mut font_cache,
+            MenuSlideDir::None,
         );
         return;
     }
 
+    if pause.is_replay != is_replay {
+        pause.is_replay = is_replay;
+        pause.needs_menu_rebuild = true;
+    }
+
     if pause.needs_menu_rebuild {
         pause.needs_menu_rebuild = false;
-        for ent in &menu_entries {
+        let slide_dir = std::mem::take(&mut pause.pending_transition);
+        for ent in &exiting_entries {
             commands.entity(ent).despawn();
+        }
+        let exit_offset = match slide_dir {
+            MenuSlideDir::None => None,
+            MenuSlideDir::RightToLeft => Some(-SUBMENU_SLIDE_OFFSET_X_FLX),
+            MenuSlideDir::LeftToRight => Some(SUBMENU_SLIDE_OFFSET_X_FLX),
+        };
+        for (ent, entry) in &menu_entries {
+            if let Some(dx) = exit_offset {
+                commands
+                    .entity(ent)
+                    .remove::<PauseMenuEntryVisual>()
+                    .insert(PauseMenuExitingEntry {
+                        start_x_flx: entry.current_x_flx,
+                        target_x_flx: entry.current_x_flx + dx,
+                        y_flx: entry.current_y_flx,
+                        elapsed_s: 0.0,
+                        duration_s: SUBMENU_SLIDE_DURATION_S,
+                        start_alpha: entry.alpha,
+                    });
+            } else {
+                commands.entity(ent).despawn();
+            }
         }
         for (meta, mut txt, mut vis) in &mut meta_texts {
             if meta.is_practice_only {
@@ -555,8 +654,24 @@ pub(super) fn sync_pause_subscene(
             &asset_server,
             &mut layouts,
             &mut font_cache,
+            slide_dir,
         );
     }
+}
+
+fn spawn_pause_scroll_sfx(commands: &mut Commands, pause: &PauseSubSceneState) {
+    let Some(scroll_handle) = pause.scroll_sfx.clone() else {
+        return;
+    };
+    commands.spawn((
+        AudioPlayer(scroll_handle),
+        PlaybackSettings {
+            mode: PlaybackMode::Despawn,
+            volume: Volume::Linear(MENU_SCROLL_SOUND_VOLUME),
+            ..default()
+        },
+        crate::core::audio::backend::AudioRoute::UI,
+    ));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -565,8 +680,10 @@ pub(super) fn handle_pause_input(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     controls: Res<Controls>,
-    mods: Option<Res<ModRegistry>>,
-    asset_server: Res<AssetServer>,
+    mut wheel: MessageReader<MouseWheel>,
+    mut wheel_acc: Local<MouseWheelAccumulator>,
+    error_overlay: Option<Res<crate::ui::script_errors::ScriptErrorOverlay>>,
+    mut replay_player: Option<ResMut<crate::play::replay::ReplayPlayer>>,
     mut state: ResMut<PlayState>,
     mut pause: ResMut<PauseSubSceneState>,
     mut pending_reload: ResMut<PendingSongReload>,
@@ -582,6 +699,8 @@ pub(super) fn handle_pause_input(
     mut bg_query: Query<&mut Visibility, With<PauseBackgroundVisual>>,
 ) {
     if !pause.active || !matches!(state.phase, PlayPhase::Paused(_)) || !pause.allow_input {
+        wheel.clear();
+        wheel_acc.reset();
         return;
     }
 
@@ -590,6 +709,8 @@ pub(super) fn handle_pause_input(
     let up_held = controls.pressed(&keys, Action::UiUp);
     let down_held = controls.pressed(&keys, Action::UiDown);
     if shift_held && (up_held || down_held) {
+        wheel.clear();
+        wheel_acc.reset();
         let up_just = controls.just_pressed(&keys, Action::UiUp);
         let down_just = controls.just_pressed(&keys, Action::UiDown);
         pause.last_offset_press_s += time.delta_secs();
@@ -641,7 +762,15 @@ pub(super) fn handle_pause_input(
         }
     }
 
-    let mut selection_delta: isize = 0;
+    // Ignore Accept/Pause/Scroll on the first frame so opening the pause menu doesn't skip or close it.
+    if pause.just_opened {
+        pause.just_opened = false;
+        wheel.clear();
+        wheel_acc.reset();
+        return;
+    }
+
+    let mut selection_delta = wheel_acc.drain_steps(&mut wheel);
     if controls.just_pressed(&keys, Action::UiUp) {
         selection_delta -= 1;
     }
@@ -656,17 +785,7 @@ pub(super) fn handle_pause_input(
             ((pause.current_entry as isize + selection_delta).rem_euclid(len)) as usize;
 
         if pause.current_entry != prev {
-            let scroll_path = resolve_asset(mods.as_deref(), MENU_SCROLL_SOUND_PATH);
-            let scroll_handle: Handle<AudioSource> = asset_server.load(scroll_path);
-            commands.spawn((
-                AudioPlayer(scroll_handle),
-                PlaybackSettings {
-                    mode: PlaybackMode::Despawn,
-                    volume: Volume::Linear(MENU_SCROLL_SOUND_VOLUME),
-                    ..default()
-                },
-                crate::core::audio::backend::AudioRoute::UI,
-            ));
+            spawn_pause_scroll_sfx(&mut commands, &pause);
 
             for mut entry in &mut menu_entries {
                 let is_selected = entry.index == pause.current_entry;
@@ -686,17 +805,18 @@ pub(super) fn handle_pause_input(
                 entry.target_y_flx = ty;
                 entry.nudge_back = is_selected;
                 entry.tween_elapsed_s = 0.0;
+                entry.tween_duration_s = MENU_TWEEN_DURATION_S;
             }
         }
     }
 
-    // Ignore Accept/Pause on the first frame so opening the pause menu doesn't immediately close it.
-    if pause.just_opened {
-        pause.just_opened = false;
-        return;
-    }
+    let accept_hit = controls.just_pressed(&keys, Action::Accept)
+        || keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
+    let back_hit = !crate::ui::script_errors::backspace_swallowed(error_overlay.as_deref())
+        && (controls.just_pressed(&keys, Action::Back)
+            || keys.any_just_pressed([KeyCode::Escape, KeyCode::Backspace]));
 
-    if controls.just_pressed(&keys, Action::Accept) && pause.entry_count > 0 {
+    if accept_hit && pause.entry_count > 0 {
         let selected_action = menu_entries
             .iter()
             .find(|e| e.index == pause.current_entry)
@@ -732,12 +852,35 @@ pub(super) fn handle_pause_input(
                     state.resume();
                 }
                 PauseMenuAction::RestartSong => {
+                    if let Some(ref mut rp) = replay_player
+                        && rp.is_active()
+                    {
+                        rp.stop();
+                        state.replay_label = None;
+                        state.playback_rate = 1.0;
+                        state.player_strumline.is_downscroll = app_scene.options.downscroll;
+                        state.opponent_strumline.is_downscroll = app_scene.options.downscroll;
+                        state.set_middlescroll_default(app_scene.options.middlescroll);
+                        state.player_strumline.ghost_tap_enabled = app_scene.options.ghost_tap;
+                        state.lazer_scoring = app_scene.options.lazer_scoring;
+                        state.conductor.global_offset_ms =
+                            f64::from(app_scene.options.global_offset);
+                    }
                     state.needs_reset = true;
                     state.resume();
                 }
-                PauseMenuAction::SwitchMode(target_mode) => {
-                    pause.mode = target_mode;
-                    pause.needs_menu_rebuild = true;
+                PauseMenuAction::RestartReplay => {
+                    state.needs_reset = true;
+                    state.resume();
+                }
+                PauseMenuAction::OpenSubmenu(target_mode) => {
+                    pause.enter_submenu(target_mode);
+                    spawn_pause_scroll_sfx(&mut commands, &pause);
+                }
+                PauseMenuAction::BackSubmenu => {
+                    if pause.exit_submenu() {
+                        spawn_pause_scroll_sfx(&mut commands, &pause);
+                    }
                 }
                 PauseMenuAction::ChangeDifficulty(diff) => {
                     pending_reload.request = Some((state.chart.song_id.clone(), Some(diff), None));
@@ -745,6 +888,8 @@ pub(super) fn handle_pause_input(
                 }
                 PauseMenuAction::EnablePracticeMode => {
                     state.is_practice_mode = true;
+                    pause.pending_initial_entry = pause.current_entry;
+                    pause.pending_transition = MenuSlideDir::None;
                     pause.needs_menu_rebuild = true;
                 }
                 PauseMenuAction::ExitToMenu | PauseMenuAction::ReturnToChartEditor => {
@@ -758,13 +903,16 @@ pub(super) fn handle_pause_input(
                 }
             }
         }
-    } else if controls.just_pressed(&keys, Action::Pause) {
+    } else if back_hit && pause.exit_submenu() {
+        spawn_pause_scroll_sfx(&mut commands, &pause);
+    } else if controls.just_pressed(&keys, Action::Pause) || back_hit {
         state.resume();
     }
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn animate_pause_subscene(
+    mut commands: Commands,
     time: Res<Time>,
     windows: Query<&Window, With<PrimaryWindow>>,
     audio_sources: Res<Assets<crate::core::audio::LoopingAudio>>,
@@ -786,7 +934,24 @@ pub(super) fn animate_pause_subscene(
             &mut Transform,
             &mut Visibility,
         ),
-        (Without<PauseBackgroundVisual>, Without<PauseMetadataItem>),
+        (
+            Without<PauseBackgroundVisual>,
+            Without<PauseMetadataItem>,
+            Without<PauseMenuExitingEntry>,
+        ),
+    >,
+    mut exiting_query: Query<
+        (
+            Entity,
+            &mut PauseMenuExitingEntry,
+            &mut Transform,
+            &mut Visibility,
+        ),
+        (
+            Without<PauseBackgroundVisual>,
+            Without<PauseMetadataItem>,
+            Without<PauseMenuEntryVisual>,
+        ),
     >,
     mut alpha_texts: Query<&mut AlphabetText>,
     mut alpha_chars: Query<&mut Sprite, (With<AlphabetChar>, Without<PauseBackgroundVisual>)>,
@@ -807,57 +972,86 @@ pub(super) fn animate_pause_subscene(
         .as_deref()
         .is_some_and(|p| p.snapshot().auto_pause);
 
-    // Background alpha fade-in (0.0 -> 0.6 over 0.8s quartOut).
-    pause.bg_elapsed_s = (pause.bg_elapsed_s + dt).min(BG_TWEEN_DURATION_S);
-    let bg_t = EaseKind::QuartOut.eval(f64::from(pause.bg_elapsed_s / BG_TWEEN_DURATION_S)) as f32;
-    let bg_alpha = BG_TARGET_ALPHA * bg_t;
-    for mut sprite in &mut bg_query {
-        sprite.color = Color::srgba(0.0, 0.0, 0.0, bg_alpha);
+    // Background alpha fade-in (0.0 -> 0.75 over 0.25s quartOut).
+    if !pause.bg_settled {
+        pause.bg_elapsed_s = (pause.bg_elapsed_s + dt).min(BG_TWEEN_DURATION_S);
+        let bg_t =
+            EaseKind::QuartOut.eval(f64::from(pause.bg_elapsed_s / BG_TWEEN_DURATION_S)) as f32;
+        let bg_alpha = BG_TARGET_ALPHA * bg_t;
+        for mut sprite in &mut bg_query {
+            sprite.color = Color::srgba(0.0, 0.0, 0.0, bg_alpha);
+        }
+        if pause.bg_elapsed_s >= BG_TWEEN_DURATION_S {
+            pause.bg_settled = true;
+        }
     }
 
-    // Artist <-> Charter cycling timer (15s wait -> 0.75s fade out -> swap -> 0.75s fade in).
+    // Artist <-> Charter cycling timer (skip when charter is unknown).
     let mut artist_cycle_alpha = 1.0_f32;
     let mut swap_artist_text = false;
-    match pause.charter_phase {
-        CharterCyclePhase::WaitingToFadeOut => {
-            pause.charter_timer_s -= dt;
-            if pause.charter_timer_s <= 0.0 {
-                pause.charter_phase = CharterCyclePhase::FadingOut;
-                pause.charter_timer_s = 0.0;
+    let cycle_active = pause.charter_timer_s.is_finite();
+    if cycle_active {
+        match pause.charter_phase {
+            CharterCyclePhase::WaitingToFadeOut => {
+                pause.charter_timer_s -= dt;
+                if pause.charter_timer_s <= 0.0 {
+                    pause.charter_phase = CharterCyclePhase::FadingOut;
+                    pause.charter_timer_s = 0.0;
+                }
             }
-        }
-        CharterCyclePhase::FadingOut => {
-            pause.charter_timer_s += dt;
-            let u = (pause.charter_timer_s / CHARTER_FADE_DURATION_S).clamp(0.0, 1.0);
-            artist_cycle_alpha = 1.0 - EaseKind::QuartOut.eval(f64::from(u)) as f32;
-            if u >= 1.0 {
-                pause.showing_charter = !pause.showing_charter;
-                swap_artist_text = true;
-                pause.charter_phase = CharterCyclePhase::FadingIn;
-                pause.charter_timer_s = 0.0;
+            CharterCyclePhase::FadingOut => {
+                pause.charter_timer_s += dt;
+                let u = (pause.charter_timer_s / CHARTER_FADE_DURATION_S).clamp(0.0, 1.0);
+                artist_cycle_alpha = 1.0 - EaseKind::QuartOut.eval(f64::from(u)) as f32;
+                if u >= 1.0 {
+                    pause.showing_charter = !pause.showing_charter;
+                    swap_artist_text = true;
+                    pause.charter_phase = CharterCyclePhase::FadingIn;
+                    pause.charter_timer_s = 0.0;
+                }
             }
-        }
-        CharterCyclePhase::FadingIn => {
-            pause.charter_timer_s += dt;
-            let u = (pause.charter_timer_s / CHARTER_FADE_DURATION_S).clamp(0.0, 1.0);
-            artist_cycle_alpha = EaseKind::QuartOut.eval(f64::from(u)) as f32;
-            if u >= 1.0 {
-                pause.charter_phase = CharterCyclePhase::WaitingToFadeOut;
-                pause.charter_timer_s = CHARTER_FADE_DELAY_S;
+            CharterCyclePhase::FadingIn => {
+                pause.charter_timer_s += dt;
+                let u = (pause.charter_timer_s / CHARTER_FADE_DURATION_S).clamp(0.0, 1.0);
+                artist_cycle_alpha = EaseKind::QuartOut.eval(f64::from(u)) as f32;
+                if u >= 1.0 {
+                    pause.charter_phase = CharterCyclePhase::WaitingToFadeOut;
+                    pause.charter_timer_s = CHARTER_FADE_DELAY_S;
+                }
             }
         }
     }
 
-    // Staggered metadata fade-in & drop-in.
+    // Staggered metadata fade-in & drop-in; settled non-artist slots skip per-frame mutations.
+    let cycling_artist_alpha =
+        cycle_active && pause.charter_phase != CharterCyclePhase::WaitingToFadeOut;
     for (mut meta, mut text, mut color, mut tf) in &mut meta_query {
-        meta.elapsed_s += dt;
-        let active_t = ((meta.elapsed_s - meta.delay_s) / META_TWEEN_DURATION_S).clamp(0.0, 1.0);
-        let eased = EaseKind::QuartOut.eval(f64::from(active_t)) as f32;
-        let y_flx = meta.start_y_flx + (meta.target_y_flx - meta.start_y_flx) * eased;
-        tf.translation.y = SCREEN_HEIGHT * 0.5 - y_flx;
+        if !meta.settled {
+            meta.elapsed_s += dt;
+            let active_t =
+                ((meta.elapsed_s - meta.delay_s) / META_TWEEN_DURATION_S).clamp(0.0, 1.0);
+            let eased = EaseKind::QuartOut.eval(f64::from(active_t)) as f32;
+            let y_flx = meta.start_y_flx + (meta.target_y_flx - meta.start_y_flx) * eased;
+            tf.translation.y = SCREEN_HEIGHT * 0.5 - y_flx;
 
-        let mut alpha = eased;
-        if meta.is_artist_slot {
+            let mut alpha = eased;
+            if meta.is_artist_slot {
+                if swap_artist_text {
+                    **text = if pause.showing_charter {
+                        pause.charter_label.clone()
+                    } else {
+                        pause.artist_label.clone()
+                    };
+                }
+                if active_t >= 1.0 {
+                    alpha *= artist_cycle_alpha;
+                }
+            }
+            color.0 = Color::srgba(1.0, 1.0, 1.0, alpha);
+            if active_t >= 1.0 {
+                meta.settled = true;
+            }
+        } else if meta.is_artist_slot && (cycling_artist_alpha || swap_artist_text) {
             if swap_artist_text {
                 **text = if pause.showing_charter {
                     pause.charter_label.clone()
@@ -865,14 +1059,11 @@ pub(super) fn animate_pause_subscene(
                     pause.artist_label.clone()
                 };
             }
-            if active_t >= 1.0 {
-                alpha *= artist_cycle_alpha;
-            }
+            color.0 = Color::srgba(1.0, 1.0, 1.0, artist_cycle_alpha);
         }
-        color.0 = Color::srgba(1.0, 1.0, 1.0, alpha);
     }
 
-    // Menu entry position tweens & alpha.
+    // Menu entry position tweens & alpha (only mutate alphabet sprites when alpha changes).
     let menu_vis = if pause.debug_hidden {
         Visibility::Hidden
     } else {
@@ -882,26 +1073,53 @@ pub(super) fn animate_pause_subscene(
         if *vis != menu_vis {
             *vis = menu_vis;
         }
-        if entry.tween_elapsed_s >= MENU_TWEEN_DURATION_S && entry.nudge_back {
+        let duration = entry.tween_duration_s.max(1e-4);
+        if entry.tween_elapsed_s >= duration && entry.nudge_back {
             // Second half of the selection pop: ease back onto the target.
             entry.nudge_back = false;
             entry.start_x_flx = entry.current_x_flx;
             entry.start_y_flx = entry.current_y_flx;
             entry.target_x_flx -= MENU_NUDGE_X_FLX;
             entry.tween_elapsed_s = 0.0;
+            entry.tween_duration_s = MENU_TWEEN_DURATION_S;
         }
-        if entry.tween_elapsed_s < MENU_TWEEN_DURATION_S {
-            entry.tween_elapsed_s = (entry.tween_elapsed_s + dt).min(MENU_TWEEN_DURATION_S);
-            let eased = EaseKind::CubeOut
-                .eval(f64::from(entry.tween_elapsed_s / MENU_TWEEN_DURATION_S))
-                as f32;
+        let duration = entry.tween_duration_s.max(1e-4);
+        if entry.tween_elapsed_s < duration {
+            entry.tween_elapsed_s = (entry.tween_elapsed_s + dt).min(duration);
+            let t = (entry.tween_elapsed_s / duration).clamp(0.0, 1.0);
+            let ease_kind = if duration > MENU_TWEEN_DURATION_S + 1e-4 {
+                EaseKind::QuartOut
+            } else {
+                EaseKind::CubeOut
+            };
+            let eased = ease_kind.eval(f64::from(t)) as f32;
             entry.current_x_flx =
                 entry.start_x_flx + (entry.target_x_flx - entry.start_x_flx) * eased;
             entry.current_y_flx =
                 entry.start_y_flx + (entry.target_y_flx - entry.start_y_flx) * eased;
             tf.translation = flx_to_world(entry.current_x_flx, entry.current_y_flx, PAUSE_MENU_Z);
         }
-        set_alphabet_text_alpha(ent, entry.alpha, &mut alpha_texts, &mut alpha_chars);
+        if (entry.alpha - entry.last_alpha).abs() > 1e-4 {
+            entry.last_alpha = entry.alpha;
+            set_alphabet_text_alpha(ent, entry.alpha, &mut alpha_texts, &mut alpha_chars);
+        }
+    }
+
+    // Slide-out and despawn outgoing submenu entries.
+    for (ent, mut exiting, mut tf, mut vis) in &mut exiting_query {
+        if *vis != menu_vis {
+            *vis = menu_vis;
+        }
+        exiting.elapsed_s = (exiting.elapsed_s + dt).min(exiting.duration_s);
+        let t = (exiting.elapsed_s / exiting.duration_s.max(1e-4)).clamp(0.0, 1.0);
+        let eased = EaseKind::QuartOut.eval(f64::from(t)) as f32;
+        let x = exiting.start_x_flx + (exiting.target_x_flx - exiting.start_x_flx) * eased;
+        tf.translation = flx_to_world(x, exiting.y_flx, PAUSE_MENU_Z - 1.0);
+        let alpha = exiting.start_alpha * (1.0 - eased);
+        set_alphabet_text_alpha(ent, alpha, &mut alpha_texts, &mut alpha_chars);
+        if exiting.elapsed_s >= exiting.duration_s {
+            commands.entity(ent).despawn();
+        }
     }
 
     // Pause music fade-in, initial random seek, and focus pause/resume.

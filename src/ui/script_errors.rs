@@ -40,6 +40,12 @@ pub(crate) struct ScriptErrorOverlay {
     pub(crate) assets_banner: bool,
 }
 
+/// Returns `true` when `Backspace` was consumed by dismissing the error/log panel this frame.
+#[inline]
+pub(crate) fn backspace_swallowed(overlay: Option<&ScriptErrorOverlay>) -> bool {
+    overlay.is_some_and(|o| o.swallow_backspace)
+}
+
 /// Advances the missing-files part of the panel. Returns whether it asks the panel to be open.
 pub(crate) fn step_missing_assets_view(
     overlay: &mut ScriptErrorOverlay,

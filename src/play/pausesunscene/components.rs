@@ -1,7 +1,9 @@
+use crate::core::audio::backend::AudioSource;
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 
 use super::super::types::PauseMode;
+use crate::utils::constants::SCREEN_WIDTH;
 
 pub const PAUSE_RENDER_LAYER: usize = 29;
 pub const PAUSE_CAMERA_ORDER: isize = 50;
@@ -24,6 +26,8 @@ pub(super) const META_FONT_PX: f32 = 36.0;
 pub(super) const META_LINE_PX: f32 = 45.0;
 
 pub(super) const MENU_TWEEN_DURATION_S: f32 = 0.11;
+pub(super) const SUBMENU_SLIDE_DURATION_S: f32 = 0.22;
+pub(super) const SUBMENU_SLIDE_OFFSET_X_FLX: f32 = SCREEN_WIDTH;
 pub(super) const MENU_BASE_X_FLX: f32 = 80.0;
 pub(super) const MENU_STEP_X_FLX: f32 = 25.0;
 pub(super) const MENU_SPACING_Y_FLX: f32 = 115.0;
@@ -58,6 +62,7 @@ pub(super) struct PauseMetadataItem {
     pub(super) target_y_flx: f32,
     pub(super) delay_s: f32,
     pub(super) elapsed_s: f32,
+    pub(super) settled: bool,
     pub(super) is_practice_only: bool,
     pub(super) is_artist_slot: bool,
     pub(super) is_deaths_slot: bool,
@@ -75,9 +80,22 @@ pub(super) struct PauseMenuEntryVisual {
     pub(super) current_x_flx: f32,
     pub(super) current_y_flx: f32,
     pub(super) tween_elapsed_s: f32,
+    pub(super) tween_duration_s: f32,
     pub(super) alpha: f32,
+    pub(super) last_alpha: f32,
     /// The selected entry pops right, then eases back to its target.
     pub(super) nudge_back: bool,
+}
+
+/// Outgoing menu entry sliding off-screen during a submenu transition.
+#[derive(Component)]
+pub(super) struct PauseMenuExitingEntry {
+    pub(super) start_x_flx: f32,
+    pub(super) target_x_flx: f32,
+    pub(super) y_flx: f32,
+    pub(super) elapsed_s: f32,
+    pub(super) duration_s: f32,
+    pub(super) start_alpha: f32,
 }
 
 #[derive(Component)]
@@ -86,11 +104,13 @@ pub(super) struct PauseMusicAudio {
     pub(super) random_seek_done: bool,
 }
 
-#[derive(Debug, Clone)]
-pub(super) enum PauseMenuAction {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PauseMenuAction {
     Resume,
     RestartSong,
-    SwitchMode(PauseMode),
+    RestartReplay,
+    OpenSubmenu(PauseMode),
+    BackSubmenu,
     ChangeDifficulty(String),
     EnablePracticeMode,
     SkipCutscene,
@@ -99,6 +119,16 @@ pub(super) enum PauseMenuAction {
     RestartConversation,
     ExitToMenu,
     ReturnToChartEditor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum MenuSlideDir {
+    #[default]
+    None,
+    /// Entering a submenu: old entries slide left, new entries slide in from the right.
+    RightToLeft,
+    /// Backing out of a submenu: old entries slide right, parent entries slide in from the left.
+    LeftToRight,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,12 +142,16 @@ pub(super) enum CharterCyclePhase {
 pub struct PauseSubSceneState {
     pub(super) active: bool,
     pub(super) mode: PauseMode,
+    pub(super) submenu_stack: Vec<(PauseMode, usize)>,
     pub(super) current_entry: usize,
     pub(super) entry_count: usize,
+    pub(super) pending_initial_entry: usize,
+    pub(super) pending_transition: MenuSlideDir,
     pub(super) just_opened: bool,
     pub(super) allow_input: bool,
     pub(super) debug_hidden: bool,
     pub(super) bg_elapsed_s: f32,
+    pub(super) bg_settled: bool,
     pub(super) charter_phase: CharterCyclePhase,
     pub(super) charter_timer_s: f32,
     pub(super) showing_charter: bool,
@@ -127,6 +161,8 @@ pub struct PauseSubSceneState {
     pub(super) last_offset_press_s: f32,
     pub(super) needs_menu_rebuild: bool,
     pub(super) music_was_focused: bool,
+    pub(super) is_replay: bool,
+    pub(super) scroll_sfx: Option<Handle<AudioSource>>,
 }
 
 impl Default for PauseSubSceneState {
@@ -134,12 +170,16 @@ impl Default for PauseSubSceneState {
         Self {
             active: false,
             mode: PauseMode::Standard,
+            submenu_stack: Vec::new(),
             current_entry: 0,
             entry_count: 0,
+            pending_initial_entry: 0,
+            pending_transition: MenuSlideDir::None,
             just_opened: true,
             allow_input: true,
             debug_hidden: false,
             bg_elapsed_s: 0.0,
+            bg_settled: false,
             charter_phase: CharterCyclePhase::WaitingToFadeOut,
             charter_timer_s: CHARTER_FADE_DELAY_S,
             showing_charter: false,
@@ -149,6 +189,40 @@ impl Default for PauseSubSceneState {
             last_offset_press_s: 0.0,
             needs_menu_rebuild: false,
             music_was_focused: true,
+            is_replay: false,
+            scroll_sfx: None,
         }
+    }
+}
+
+impl PauseSubSceneState {
+    /// Pushes the current menu onto the submenu stack and transitions right-to-left into `target`.
+    pub(crate) fn enter_submenu(&mut self, target: PauseMode) {
+        self.submenu_stack.push((self.mode, self.current_entry));
+        self.mode = target;
+        self.pending_initial_entry = 0;
+        self.pending_transition = MenuSlideDir::RightToLeft;
+        self.needs_menu_rebuild = true;
+    }
+
+    /// Pops the parent menu from the stack and transitions left-to-right back to it.
+    pub(crate) fn exit_submenu(&mut self) -> bool {
+        let Some((parent_mode, parent_entry)) = self.submenu_stack.pop() else {
+            return false;
+        };
+        self.mode = parent_mode;
+        self.pending_initial_entry = parent_entry;
+        self.pending_transition = MenuSlideDir::LeftToRight;
+        self.needs_menu_rebuild = true;
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_nav_state(&self) -> (PauseMode, usize, MenuSlideDir) {
+        (
+            self.mode,
+            self.pending_initial_entry,
+            self.pending_transition,
+        )
     }
 }

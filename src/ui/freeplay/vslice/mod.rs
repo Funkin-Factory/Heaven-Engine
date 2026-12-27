@@ -395,6 +395,7 @@ pub(crate) struct VSliceAssets<'w> {
     audio_sources: Option<Res<'w, Assets<crate::core::audio::backend::AudioSource>>>,
     replay_store: Option<Res<'w, ReplayStore>>,
     quick_panel: Option<Res<'w, crate::ui::QuickPanelState>>,
+    error_overlay: Option<Res<'w, crate::ui::script_errors::ScriptErrorOverlay>>,
     char_select: Option<ResMut<'w, crate::ui::char_select::CharSelectScreen>>,
     veil: Option<ResMut<'w, crate::ui::char_select::veil::CharSelectVeil>>,
 }
@@ -703,6 +704,8 @@ fn step_char_select(
 pub(crate) fn draw_vslice_freeplay_system(
     time: Res<Time>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
+    mut wheel: MessageReader<bevy::input::mouse::MouseWheel>,
+    mut wheel_acc: Local<crate::input::MouseWheelAccumulator>,
     mut commands: Commands,
     mut app_scene: ResMut<AppScene>,
     mut menu: ResMut<MainMenuState>,
@@ -725,6 +728,8 @@ pub(crate) fn draw_vslice_freeplay_system(
         && model.view_mode == FreeplayViewMode::VSlice;
 
     if !open {
+        wheel.clear();
+        wheel_acc.reset();
         // Ready by the time Freeplay opens, so its capsules do not start at 00.
         if menu.active && !menu.songs.is_empty() {
             model.start_background_ratings(&assets.mods, &menu.songs);
@@ -820,18 +825,30 @@ pub(crate) fn draw_vslice_freeplay_system(
             && !assets.quick_panel.as_deref().is_some_and(|qp| qp.is_open())
     }) {
         if model.replays_open {
-            if keys.just_pressed(KeyCode::KeyR) || keys.just_pressed(KeyCode::Escape) {
+            let swallowed_bksp =
+                crate::ui::script_errors::backspace_swallowed(assets.error_overlay.as_deref());
+            if keys.just_pressed(KeyCode::KeyR)
+                || keys.just_pressed(KeyCode::Escape)
+                || (!swallowed_bksp && keys.just_pressed(KeyCode::Backspace))
+            {
                 model.replays_open = false;
+                wheel.clear();
+                wheel_acc.reset();
                 for ent in &q.replay_overlays {
                     commands.entity(ent).despawn();
                 }
             } else if !view.replay_entries.is_empty() {
                 let len = view.replay_entries.len();
+                let mut delta = wheel_acc.drain_steps(&mut wheel);
                 if keys.just_pressed(KeyCode::ArrowUp) {
-                    view.replay_selected = (view.replay_selected + len - 1) % len;
-                    view.replays_dirty = true;
-                } else if keys.just_pressed(KeyCode::ArrowDown) {
-                    view.replay_selected = (view.replay_selected + 1) % len;
+                    delta -= 1;
+                }
+                if keys.just_pressed(KeyCode::ArrowDown) {
+                    delta += 1;
+                }
+                if delta != 0 {
+                    view.replay_selected =
+                        ((view.replay_selected as isize + delta).rem_euclid(len as isize)) as usize;
                     view.replays_dirty = true;
                 } else if keys.just_pressed(KeyCode::Enter)
                     && let Some(entry) = view.replay_entries.get(view.replay_selected)
@@ -877,6 +894,8 @@ pub(crate) fn draw_vslice_freeplay_system(
             }
             return;
         }
+        wheel.clear();
+        wheel_acc.reset();
         if keys.just_pressed(KeyCode::KeyR)
             && !model.random_selected
             && let Some(song) = menu.songs.get(menu.song_idx)
