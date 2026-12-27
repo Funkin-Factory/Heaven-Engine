@@ -601,6 +601,7 @@ History before this file exists only in `git log`.
 
 ### Fixed
 
+- Windows: the game crashed at startup, when creating its window (`OleInitialize failed! Result was: RPC_E_CHANGED_MODE`). miniaudio initialises COM as multithreaded on the thread that opens the audio device, which was the main one, where winit needs it single-threaded. The device now has its own thread that opens, reopens and closes it.
 - The Erect/Nightmare health scripts were missing from the assets revision the repository pinned, so a fresh clone had no extra drain and CI failed; the `assets` submodule now points at the one that has them.
 - A retry fires the chart's song events again, as V-Slice's `resetSong` re-arms them; they stayed spent after the first attempt (QT: Rewired's saws never came back).
 - Rating and combo popups no longer stay frozen over the Game Over screen: V-Slice stops drawing the PlayState under it.

@@ -4,12 +4,19 @@
 //! Only the device and decoder APIs are used. Both structs are self-referential once
 //! initialised (miniaudio keeps pointers into them), so they live in a `Box` that never moves
 //! and are uninitialised in `Drop`.
+//!
+//! The device lives on its own thread ([`DeviceThread`]), which opens, reopens and closes it.
+//! On Windows miniaudio initialises COM as multithreaded on the thread that opens a device and
+//! undoes it on the one that closes it. On the main thread that made winit panic when creating
+//! the window (`OleInitialize` needs a single-threaded apartment there).
 
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
-use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use super::source::{ChannelCount, SampleRate, SeekError, Source};
@@ -46,7 +53,7 @@ unsafe extern "C" fn data_callback(
     // SAFETY: miniaudio hands an output buffer of `frame_count` frames in the format the
     // device was opened with (f32, `OUTPUT_CHANNELS` channels), valid for this call.
     let out = unsafe { std::slice::from_raw_parts_mut(output.cast::<f32>(), len) };
-    // SAFETY: `pUserData` was set to a `CallbackState` that `MiniaudioOutput` keeps alive
+    // SAFETY: `pUserData` was set to a `CallbackState` that `DeviceThread` keeps alive
     // until after `ma_device_uninit`, which waits for the callback to return.
     let state = unsafe { &*(*device).pUserData.cast::<CallbackState>() };
     // A panic must not unwind into C; the buffer is then left silent.
@@ -65,23 +72,34 @@ unsafe extern "C" fn data_callback(
     }
 }
 
-/// An open, started miniaudio playback device.
+/// An open, started miniaudio playback device: the handle to the thread that owns it.
 pub(crate) struct MiniaudioOutput {
-    /// `None` only after a reopen failed both ways (then nothing plays).
-    device: Option<Box<MaybeUninit<ffi::ma_device>>>,
-    /// The context the device was opened in when it is not the default one (null backend).
-    context: Option<Box<MaybeUninit<ffi::ma_context>>>,
-    state: Box<CallbackState>,
+    /// `None` only while dropping: closing the channel ends the thread.
+    commands: Option<Sender<DeviceCommand>>,
+    thread: Option<JoinHandle<()>>,
     sample_rate: u32,
     buffer: DeviceBuffer,
 }
 
-// SAFETY: the device and context are only touched here at init and in `Drop`
-// (`ma_device_uninit` / `ma_context_uninit`, which miniaudio allows from any thread); the
-// callback state is behind a `Mutex`.
-unsafe impl Send for MiniaudioOutput {}
-// SAFETY: no `&self` method touches the device or context; see `Send`.
-unsafe impl Sync for MiniaudioOutput {}
+/// What [`MiniaudioOutput`] asks of the device thread; each command is answered once.
+enum DeviceCommand {
+    Start(Sender<Result<(), String>>),
+    Reopen {
+        period_ms: u32,
+        reply: Sender<Result<DeviceBuffer, String>>,
+    },
+}
+
+/// The device and everything it points to. Created, used and dropped on one thread only (see
+/// the module docs), which its raw pointers enforce: it is not `Send`.
+struct DeviceThread {
+    /// `None` only after a reopen failed both ways (then nothing plays).
+    device: Option<Box<MaybeUninit<ffi::ma_device>>>,
+    /// The context the device was opened in when it is not the default one (null backend).
+    context: Option<Box<MaybeUninit<ffi::ma_context>>>,
+    state: Arc<CallbackState>,
+    sample_rate: u32,
+}
 
 /// Initialises a playback device in `context` (null: miniaudio picks the platform backend).
 /// `period_ms` 0 keeps miniaudio's default buffer; otherwise asks for two periods of that
@@ -207,33 +225,14 @@ fn log_device_buffer(device: &MaybeUninit<ffi::ma_device>) -> DeviceBuffer {
     buffer
 }
 
-impl MiniaudioOutput {
-    /// Opens the default playback device at its native rate and starts pulling samples from
-    /// the mixer `make_render` builds for that rate. Without a usable device (no sound card,
-    /// CI), falls back to miniaudio's null device so playback still advances in real time.
-    pub(crate) fn open<F>(period_ms: u32, make_render: F) -> Result<Self, String>
-    where
-        F: FnOnce(u32) -> Render,
-    {
-        Self::open_in(true, period_ms, make_render)
-    }
-
-    /// The null-device fallback of [`open`](Self::open), opened directly.
-    #[cfg(test)]
-    pub(crate) fn open_null<F>(make_render: F) -> Result<Self, String>
-    where
-        F: FnOnce(u32) -> Render,
-    {
-        Self::open_in(false, 0, make_render)
-    }
-
-    fn open_in<F>(try_default: bool, period_ms: u32, make_render: F) -> Result<Self, String>
-    where
-        F: FnOnce(u32) -> Render,
-    {
-        let state = Box::new(CallbackState {
-            render: Mutex::new(None),
-        });
+impl DeviceThread {
+    /// Opens the default device, or the null device without a usable one (or when
+    /// `try_default` is off). It is not started.
+    fn open(
+        try_default: bool,
+        period_ms: u32,
+        state: Arc<CallbackState>,
+    ) -> Result<(Self, DeviceBuffer), String> {
         let default = if try_default {
             // A buffer the backend refuses falls back to its default one.
             init_device(ptr::null_mut(), &state, period_ms, 0)
@@ -264,18 +263,28 @@ impl MiniaudioOutput {
         // SAFETY: `init_device` succeeded, so the device is initialised.
         let sample_rate = unsafe { (*device.as_ptr()).sampleRate };
         let buffer = log_device_buffer(&device);
-        let mut output = Self {
+        let opened = Self {
             device: Some(device),
             context,
             state,
             sample_rate,
-            buffer,
         };
-        if let Ok(mut render) = output.state.render.lock() {
-            *render = Some(make_render(sample_rate));
+        Ok((opened, buffer))
+    }
+
+    /// Answers commands until the [`MiniaudioOutput`] is dropped.
+    fn run(mut self, commands: &Receiver<DeviceCommand>) {
+        // A failed `send` means the caller is gone; the loop then ends by itself.
+        while let Ok(command) = commands.recv() {
+            match command {
+                DeviceCommand::Start(reply) => {
+                    let _ = reply.send(self.start());
+                }
+                DeviceCommand::Reopen { period_ms, reply } => {
+                    let _ = reply.send(self.reopen(period_ms));
+                }
+            }
         }
-        output.start()?;
-        Ok(output)
     }
 
     fn start(&mut self) -> Result<(), String> {
@@ -291,10 +300,8 @@ impl MiniaudioOutput {
         }
     }
 
-    /// Closes the device and opens it again with periods of `period_ms` (0: the default),
-    /// at the same sample rate, playing the same mixer: sounds keep playing after a short gap.
-    /// A buffer the backend refuses falls back to its default one.
-    pub(crate) fn reopen(&mut self, period_ms: u32) -> Result<(), String> {
+    /// See [`MiniaudioOutput::reopen`].
+    fn reopen(&mut self, period_ms: u32) -> Result<DeviceBuffer, String> {
         if let Some(mut old) = self.device.take() {
             // SAFETY: initialised; uninit stops it and waits for the callback to return.
             unsafe { ffi::ma_device_uninit(old.as_mut_ptr()) };
@@ -306,9 +313,104 @@ impl MiniaudioOutput {
         let device = init_device(context, &self.state, period_ms, self.sample_rate)
             .or_else(|_| init_device(context, &self.state, 0, self.sample_rate))
             .map_err(|err| format!("cannot reopen the audio device ({err})"))?;
-        self.buffer = log_device_buffer(&device);
+        let buffer = log_device_buffer(&device);
         self.device = Some(device);
-        self.start()
+        self.start()?;
+        Ok(buffer)
+    }
+}
+
+impl Drop for DeviceThread {
+    fn drop(&mut self) {
+        if let Some(device) = self.device.as_mut() {
+            // SAFETY: a device held here is initialised; uninit stops it and waits for the
+            // callback, so `state` outlives every callback.
+            unsafe { ffi::ma_device_uninit(device.as_mut_ptr()) };
+        }
+        if let Some(context) = self.context.as_mut() {
+            // SAFETY: initialised in `open`; its only device was uninitialised just above.
+            unsafe { ffi::ma_context_uninit(context.as_mut_ptr()) };
+        }
+    }
+}
+
+impl MiniaudioOutput {
+    /// Opens the default playback device at its native rate and starts pulling samples from
+    /// the mixer `make_render` builds for that rate. Without a usable device (no sound card,
+    /// CI), falls back to miniaudio's null device so playback still advances in real time.
+    pub(crate) fn open<F>(period_ms: u32, make_render: F) -> Result<Self, String>
+    where
+        F: FnOnce(u32) -> Render,
+    {
+        Self::open_in(true, period_ms, make_render)
+    }
+
+    /// The null-device fallback of [`open`](Self::open), opened directly.
+    #[cfg(test)]
+    pub(crate) fn open_null<F>(make_render: F) -> Result<Self, String>
+    where
+        F: FnOnce(u32) -> Render,
+    {
+        Self::open_in(false, 0, make_render)
+    }
+
+    fn open_in<F>(try_default: bool, period_ms: u32, make_render: F) -> Result<Self, String>
+    where
+        F: FnOnce(u32) -> Render,
+    {
+        let state = Arc::new(CallbackState {
+            render: Mutex::new(None),
+        });
+        let (commands, inbox) = channel();
+        let (opened, on_opened) = channel();
+        let thread_state = Arc::clone(&state);
+        let thread = std::thread::Builder::new()
+            .name("audio device".to_string())
+            .spawn(
+                move || match DeviceThread::open(try_default, period_ms, thread_state) {
+                    Ok((device, buffer)) => {
+                        let _ = opened.send(Ok((device.sample_rate, buffer)));
+                        device.run(&inbox);
+                    }
+                    Err(err) => {
+                        let _ = opened.send(Err(err));
+                    }
+                },
+            )
+            .map_err(|err| format!("cannot start the audio device thread ({err})"))?;
+        let (sample_rate, buffer) = on_opened.recv().map_err(|_| thread_gone())??;
+        let output = Self {
+            commands: Some(commands),
+            thread: Some(thread),
+            sample_rate,
+            buffer,
+        };
+        if let Ok(mut render) = state.render.lock() {
+            *render = Some(make_render(sample_rate));
+        }
+        output.request(DeviceCommand::Start)?;
+        Ok(output)
+    }
+
+    /// Sends the command `make` builds around a reply channel and waits for the answer.
+    fn request<T>(
+        &self,
+        make: impl FnOnce(Sender<Result<T, String>>) -> DeviceCommand,
+    ) -> Result<T, String> {
+        let (reply, answer) = channel();
+        self.commands
+            .as_ref()
+            .and_then(|commands| commands.send(make(reply)).ok())
+            .ok_or_else(thread_gone)?;
+        answer.recv().map_err(|_| thread_gone())?
+    }
+
+    /// Closes the device and opens it again with periods of `period_ms` (0: the default),
+    /// at the same sample rate, playing the same mixer: sounds keep playing after a short gap.
+    /// A buffer the backend refuses falls back to its default one.
+    pub(crate) fn reopen(&mut self, period_ms: u32) -> Result<(), String> {
+        self.buffer = self.request(|reply| DeviceCommand::Reopen { period_ms, reply })?;
+        Ok(())
     }
 
     pub(crate) fn sample_rate(&self) -> u32 {
@@ -323,16 +425,18 @@ impl MiniaudioOutput {
     }
 }
 
+/// The device thread ended early, which only a panic in it can cause.
+fn thread_gone() -> String {
+    "the audio device thread stopped".to_string()
+}
+
 impl Drop for MiniaudioOutput {
     fn drop(&mut self) {
-        if let Some(device) = self.device.as_mut() {
-            // SAFETY: a device held here is initialised; uninit stops it and waits for the
-            // callback, so `state` outlives every callback.
-            unsafe { ffi::ma_device_uninit(device.as_mut_ptr()) };
-        }
-        if let Some(context) = self.context.as_mut() {
-            // SAFETY: initialised in `open`; its only device was uninitialised just above.
-            unsafe { ffi::ma_context_uninit(context.as_mut_ptr()) };
+        // Closing the channel ends the thread, which closes the device; joining it makes sure
+        // no callback runs after this returns.
+        self.commands = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
         }
     }
 }

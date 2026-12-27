@@ -420,6 +420,38 @@ fn reopening_the_device_keeps_the_same_mixer_and_rate() {
     );
 }
 
+/// winit calls `OleInitialize` on the main thread to create the window and panics when COM is
+/// already multithreaded there, which is how miniaudio initialises it to open a device.
+#[cfg(windows)]
+#[test]
+fn opening_the_device_leaves_com_uninitialised_on_the_calling_thread() {
+    use std::ffi::c_void;
+
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn OleInitialize(reserved: *mut c_void) -> i32;
+        fn OleUninitialize();
+    }
+    const S_OK: i32 = 0;
+
+    // A new thread, so no other test has touched its COM state.
+    std::thread::spawn(|| {
+        let mut output = crate::core::audio::backend::MiniaudioOutput::open_null(|_| {
+            Box::new(|out: &mut [f32]| out.fill(0.0))
+        })
+        .expect("null device");
+        output.reopen(10).expect("reopens");
+        // SAFETY: the reserved argument must be null; paired with `OleUninitialize` below.
+        let result = unsafe { OleInitialize(std::ptr::null_mut()) };
+        assert_eq!(result, S_OK, "OleInitialize returned {result:#x}");
+        drop(output);
+        // SAFETY: `OleInitialize` succeeded on this thread.
+        unsafe { OleUninitialize() };
+    })
+    .join()
+    .expect("COM is untouched on the calling thread");
+}
+
 /// Interleaved samples in memory, for mixer tests.
 struct VecSource {
     data: Vec<f32>,
