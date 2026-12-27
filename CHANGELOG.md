@@ -9,6 +9,7 @@ History before this file exists only in `git log`.
 
 ### Added
 
+- CI (`.github/workflows/build.yml`): added an `android` build target (`arm64-v8a` / `aarch64-linux-android` via `cargo-ndk` building `libheaven_engine.so` as `cdylib`, uploaded as the `heaven-android` artifact) alongside `windows` and `linux`, and scoped `Swatinem/rust-cache@v2` keys by platform and profile (`debug` / `release`) with `ANDROID_NDK_HOME` tracked in `env-vars`.
 - Scripting: a prop spawned or moved (`prop_z`) to a z beyond -1000..1000, where no camera draws it, logs a warning naming the prop; QT: Rewired's outros and flashes used V-Slice `zIndex` values such as 99999 as z and were silently invisible.
 - `char_attach_atlas(target, id, symbol, path, true)` hides what the placeholder symbol draws itself (V-Slice scripts hide it by hand; QT: Rewired's CG5 showed a second, red guide mouth).
 - Scripting: `copy_shader(from, to)` gives a target the built-in sprite shader (drop shadow,
