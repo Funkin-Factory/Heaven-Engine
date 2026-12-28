@@ -362,6 +362,28 @@ fn menu_look_picks_the_most_specific_story_difficulty_image() {
 }
 
 #[test]
+fn mod_watermark_is_separate_from_the_engine_name() {
+    let engine = crate::ui::menu_scripts::DEFAULT_WATERMARK;
+    let mut look = MenuScriptLook::default();
+    assert_eq!(look.mod_watermark(), "");
+    for (text, expected) in [
+        (format!("{engine}\nMod v1"), "Mod v1"),
+        (format!("{engine}\nMod v1\nOther mod"), "Mod v1\nOther mod"),
+        ("Mod v1".to_string(), "Mod v1"),
+        (engine.to_string(), ""),
+        (String::new(), ""),
+    ] {
+        look.apply(&ScriptCommand::SetWatermarkText { right: false, text });
+        assert_eq!(look.mod_watermark(), expected);
+    }
+    look.apply(&ScriptCommand::SetWatermarkText {
+        right: true,
+        text: "Right".into(),
+    });
+    assert_eq!(look.mod_watermark(), "");
+}
+
+#[test]
 fn menu_hooks_run_global_scripts_in_rhai_and_lua() {
     let rhai = r#"
 fn on_state_change_end(ev) {

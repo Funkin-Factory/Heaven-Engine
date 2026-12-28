@@ -315,6 +315,8 @@ end
   - `clear_discord_presence()`
   - Consulta [docs/DISCORD-RPC.md](DISCORD-RPC.md) para usar `discord_app_id` en `mod.toml` y portadas de álbum.
 
+La marca de agua izquierda siempre empieza con el nombre, la versión y el aviso del motor. Lo que un script pone con `set_watermark_text` se muestra debajo como un párrafo aparte, así que nunca reemplaza ni se mezcla con el texto del motor. `watermark_text()` empieza con el nombre del motor hasta que un script lo reemplaza; al añadirle líneas (`watermark_text() + "\nMi mod"`) solo se ven las añadidas en el párrafo del mod, y varios mods pueden añadir las suyas.
+
 **Ejemplo (Lua — marca de agua propia y estado en Discord desde el menú):**
 ```lua
 function on_state_change_end(e)

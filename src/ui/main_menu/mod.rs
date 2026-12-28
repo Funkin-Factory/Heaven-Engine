@@ -79,6 +79,10 @@ pub struct MainMenuWatermark {
     pub right: bool,
 }
 
+/// Span of the left watermark with the text of the menu scripts, a paragraph after the engine's.
+#[derive(Component)]
+pub struct MainMenuModWatermark;
+
 #[derive(Component)]
 pub struct MainMenuItemVisual {
     pub index: usize,

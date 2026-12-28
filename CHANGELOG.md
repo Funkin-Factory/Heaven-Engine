@@ -615,6 +615,9 @@ History before this file exists only in `git log`.
 
 ### Fixed
 
+- Main menu watermark: the text a mod sets with `set_watermark_text` is a paragraph of its own under
+  the engine's name, version and notice. It was inserted between the engine name and the version, so
+  the version looked like the mod's, and a mod that replaced the text hid the engine name.
 - Freeplay: the new-rank animation and the DJ's reaction to it played whenever the score improved, even with the same rank. As in V-Slice, they now need a better rank than the saved one (or a first rank), whatever the score.
 - Freeplay DJ: the easter eggs came up too often. Any key (volume, favorite, screenshot) let the one-minute easter egg play again; now, as in V-Slice, only moving the selection or changing the difficulty does. The wait also stops while the window has no focus, as V-Slice does by default.
 - Options > Performance > Texture Quality: `Low` did the same as `Compressed`. It now also halves the width and height of textures of at least 256x256 pixels, so they take a quarter of the video memory of `Compressed` (and work, uncompressed, on GPUs without BC). Atlas layouts, sprite sizes and the engine's sprite shaders (`openfl_TextureSize` in converted GLSL included) still use the full size; only `textureDimensions` in a mod's own WGSL sees the halved one. Pixel art is not touched.

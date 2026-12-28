@@ -22,7 +22,7 @@ use crate::scripting::value::ScriptValue;
 use super::main_menu::{MainMenuState, MainMenuSubScreen};
 use super::menu_shared::{ActiveScene, AppScene};
 
-/// Left watermark of the main menu unless a script replaces it.
+/// Engine name, first in the left watermark of the main menu. Scripts read it there too.
 pub(crate) const DEFAULT_WATERMARK: &str = "Heaven Engine (Friday Night Funkin')";
 
 /// Menu hooks; a script needs one of them to run on menu screens.
@@ -760,6 +760,15 @@ impl MenuScriptLook {
             None if right => "",
             None => DEFAULT_WATERMARK,
         }
+    }
+
+    /// What scripts wrote in the left watermark. The engine draws its own name in a separate
+    /// paragraph, so a script that adds lines to `watermark_text()` does not repeat it.
+    pub fn mod_watermark(&self) -> &str {
+        let text = self.watermark_text(false);
+        text.strip_prefix(DEFAULT_WATERMARK)
+            .unwrap_or(text)
+            .trim_matches(['\r', '\n'])
     }
 
     /// Script background of the main menu (`flash == false`) or of its confirm flash.

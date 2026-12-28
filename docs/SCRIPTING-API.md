@@ -315,6 +315,8 @@ end
   - `clear_discord_presence()`
   - See [docs/DISCORD-RPC.md](DISCORD-RPC.md) for `mod.toml` `discord_app_id` and album covers.
 
+The left watermark always starts with the engine's name, version and notice. What a script sets with `set_watermark_text` is shown under them as a separate paragraph, so it never replaces or mixes with the engine's text. `watermark_text()` starts with the engine name until a script replaces it; adding lines to it (`watermark_text() + "\nMy mod"`) shows only the added lines in the mod paragraph and lets several mods add theirs.
+
 **Example (Lua — custom menu watermark + Discord status):**
 ```lua
 function on_state_change_end(e)

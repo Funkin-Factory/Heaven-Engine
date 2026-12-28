@@ -138,7 +138,7 @@ pub(super) fn spawn_main_menu_root(
         .resolve_asset_server_path(FONT_VCR_OSD_MONO)
         .unwrap_or_else(|| FONT_VCR_OSD_MONO.to_string());
     let font_h: Handle<Font> = asset_server.load(font_srv);
-    // Text is set by `apply_menu_script_look` (scripts can replace it).
+    // The text of the scripts is set by `apply_menu_script_look`.
     for right in [false, true] {
         let (anchor, justify, x) = if right {
             (
@@ -153,8 +153,13 @@ pub(super) fn spawn_main_menu_root(
                 -SCREEN_WIDTH * 0.5 + 12.0,
             )
         };
+        let engine_name = if right {
+            ""
+        } else {
+            crate::ui::menu_scripts::DEFAULT_WATERMARK
+        };
         let mut watermark = commands.spawn((
-            Text2d::new(""),
+            Text2d::new(engine_name),
             TextFont {
                 font: font_h.clone().into(),
                 font_size: FontSize::Px(16.0),
@@ -236,9 +241,9 @@ pub(super) fn uses_shared_overlay(screen: MainMenuSubScreen) -> bool {
     )
 }
 
-/// Version label (yellow) after the engine name and, on alpha and beta builds, the notice (blue) on
-/// the lines below, as spans of the left watermark. Scripts replace only the engine name, so the
-/// build information stays. See `crate::build_info`.
+/// The engine's paragraph of the left watermark: version label (yellow) after the engine name and,
+/// on alpha and beta builds, the notice (blue) on the lines below. The text of the menu scripts is
+/// a span of its own after it, so no script can mix with the engine's or hide it.
 fn spawn_build_watermark(watermark: &mut EntityCommands, font: &Handle<Font>) {
     use crate::build_info::{BUILD_ID, ENGINE_VERSION, ReleaseChannel, version_label};
 
@@ -271,6 +276,12 @@ fn spawn_build_watermark(watermark: &mut EntityCommands, font: &Handle<Font>) {
                 TextColor(NOTICE_COLOR),
             ));
         }
+        spans.spawn((
+            TextSpan::default(),
+            span_font(16.0),
+            TextColor(Color::WHITE),
+            MainMenuModWatermark,
+        ));
     });
 }
 
@@ -284,16 +295,26 @@ pub(super) fn apply_menu_script_look(
     mut applied_generation: Local<Option<u64>>,
     spawned: Query<(), Added<MainMenuWatermark>>,
     mut watermarks: Query<(&MainMenuWatermark, &mut Text2d)>,
+    mut mod_watermarks: Query<&mut TextSpan, With<MainMenuModWatermark>>,
     mut backgrounds: Query<(&mut Sprite, &mut Transform, Has<MainMenuMagentaBg>), With<MainMenuBg>>,
 ) {
     if spawned.is_empty() && *applied_generation == Some(look.generation) {
         return;
     }
     *applied_generation = Some(look.generation);
-    for (mark, mut text) in &mut watermarks {
-        let wanted = look.watermark_text(mark.right);
+    for (_, mut text) in watermarks.iter_mut().filter(|(mark, _)| mark.right) {
+        let wanted = look.watermark_text(true);
         if text.0 != wanted {
             text.0 = wanted.to_string();
+        }
+    }
+    let paragraph = match look.mod_watermark() {
+        "" => String::new(),
+        text => format!("\n{text}"),
+    };
+    for mut span in &mut mod_watermarks {
+        if span.0 != paragraph {
+            span.0.clone_from(&paragraph);
         }
     }
     for (mut sprite, mut transform, is_flash) in &mut backgrounds {
