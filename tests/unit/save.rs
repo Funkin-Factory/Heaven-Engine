@@ -252,6 +252,24 @@ fn freeplay_highscores_come_from_the_song_and_story_ones_from_the_level() {
     assert_eq!(save.level_score("week1", "hard").unwrap().score, 300);
 }
 
+/// V-Slice's `isPersonalBest` compares ranks, not scores.
+#[test]
+fn freeplay_celebrates_a_better_rank_not_a_better_score() {
+    let mut save = GameSave::default();
+    let mut play = |score: i64, sick: u32, missed: u32| {
+        let mut playlist = PlayStatePlaylist {
+            pending_song_result: Some(result("bopeebo", score, tallies(sick, missed))),
+            ..Default::default()
+        };
+        apply_play_results(&mut playlist, &mut save);
+        (playlist.new_rank, playlist.new_highscore)
+    };
+    assert_eq!(play(100, 50, 45), (true, true), "the first rank counts");
+    assert_eq!(play(200, 50, 45), (false, true), "same rank, more score");
+    assert_eq!(play(50, 100, 0), (true, false), "better rank, less score");
+    assert_eq!(play(300, 50, 45), (false, true), "worse rank, more score");
+}
+
 #[test]
 fn the_freeplay_box_shows_the_saved_score_and_accuracy() {
     assert_eq!(

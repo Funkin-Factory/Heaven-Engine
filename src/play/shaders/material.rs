@@ -15,6 +15,8 @@ use super::defs::{
 
 #[derive(Clone, Copy, ShaderType, Debug, Reflect, PartialEq)]
 pub struct FunkinSpriteUniform {
+    /// .x = mode flags, .y = extra flags, .z = blend mode, .w = size of the sprite's texture when
+    /// the GPU one is smaller (see [`FunkinSpriteMaterial::texture_size`])
     pub flags: UVec4,
     pub time_and_extra: Vec4,
     pub wiggle_and_rain: Vec4,
@@ -197,6 +199,10 @@ pub struct FunkinSpriteMaterial {
     pub glsl: Option<std::sync::Arc<super::glsl::ConvertedShader>>,
     pub time_s: f32,
     pub premultiplied_input: bool,
+    /// Full size of the sprite's texture, as `width | height << 16`, when `textureQuality` Low
+    /// halved the one on the GPU; 0: the shader asks the texture. Set by
+    /// `systems::sync_reduced_texture_size`.
+    pub texture_size: u32,
 }
 
 impl From<&FunkinSpriteMaterial> for FunkinSpriteMaterialKey {
@@ -236,6 +242,7 @@ impl FunkinSpriteMaterial {
             glsl: None,
             time_s: 0.0,
             premultiplied_input,
+            texture_size: 0,
         }
     }
 
@@ -246,6 +253,7 @@ impl FunkinSpriteMaterial {
             self.aux_texture.is_some(),
             self.premultiplied_input,
         );
+        self.uniform.flags.w = self.texture_size;
     }
 }
 

@@ -803,6 +803,16 @@ pub(super) fn spawn_vslice_screen(
             ));
         }
     }
+    // `sync_vslice_rating_images` shows a script's image in place of the stars.
+    commands.spawn((
+        Sprite::default(),
+        Anchor::CENTER,
+        Transform::default(),
+        Visibility::Hidden,
+        VSliceEntity,
+        VSliceMover::new(MoverGroup::AlbumDetails),
+        VSliceRatingImage::new(RatingImageSpot::Stars),
+    ));
     // `FreeplayFlames`: one flame per rating point above 10, behind the stars.
     if let Some(sheet) = &flame_sheet {
         let blue = FlameLook::of(sheet);

@@ -105,6 +105,8 @@ pub struct ResultsParams {
     pub script_sticker_pack: Option<String>,
     /// Shows `NEW HIGHSCORE`: the score beat the saved one.
     pub new_highscore: bool,
+    /// The rank beat the saved one, or is the song's first.
+    pub new_rank: bool,
     /// Rank of the score saved before this play, if any.
     pub previous_rank: Option<ClearRank>,
     /// Replay of the song just played; `R` plays it.
@@ -313,9 +315,9 @@ fn tick_results_system(
                     song_id: state.summary.params.song_id.clone(),
                     difficulty: state.summary.params.difficulty.clone(),
                     rank,
-                    // V-Slice slams the rank only for a personal best; otherwise Freeplay
-                    // opens with its normal intro.
-                    play_rank_anim: state.summary.params.new_highscore,
+                    // V-Slice slams the rank only when it improves, whatever the score;
+                    // otherwise Freeplay opens with its normal intro.
+                    play_rank_anim: state.summary.params.new_rank,
                     old_rank: state.summary.params.previous_rank,
                 });
             }

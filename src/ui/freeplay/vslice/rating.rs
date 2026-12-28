@@ -11,7 +11,7 @@ const FLAME_POS: [f32; 2] = [913.0, 91.0];
 const FLAME_STEP: [f32; 2] = [29.0, 6.0];
 const FLAME_DELAY_S: f32 = 0.25;
 /// `DifficultyStars` position; the atlas is drawn with its bounds' top-left there.
-const STARS_POS: [f32; 2] = [950.0, 209.0];
+pub(crate) const STARS_POS: [f32; 2] = [950.0, 209.0];
 
 /// `spritemap1` pieces: the difficulty star (`3`) and dot (`2`).
 const STAR_RECT: Rect = Rect {

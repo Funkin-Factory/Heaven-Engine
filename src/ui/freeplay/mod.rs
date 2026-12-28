@@ -46,6 +46,7 @@ impl Plugin for FreeplayPlugin {
                     vslice::animate_vslice_difficulty,
                     vslice::animate_vslice_rank,
                     vslice::animate_vslice_stars,
+                    vslice::sync_vslice_rating_images,
                     vslice::animate_vslice_letters,
                     vslice::sync_vslice_transition,
                     pico_card::animate_pico_card,

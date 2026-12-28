@@ -193,14 +193,17 @@ pub(crate) fn capsule_rating_digit(rating: u32, place: usize) -> u32 {
     }
 }
 
-/// Local centre of difficulty digit `place` (`CapsuleNumber(466 + i * 30, 32, big)`, 0.9).
+/// Position in the capsule of difficulty digit `place` (`CapsuleNumber(466 + i * 30, 32, big)`).
+pub(super) fn rating_digit_pos(place: usize) -> [f32; 2] {
+    [466.0 + place as f32 * 30.0, 32.0]
+}
+
+/// Local centre of difficulty digit `place`, drawn at 0.9.
 fn rating_digit_center(geom: &FrameGeom, index: usize, place: usize, digit: u32) -> Vec3 {
+    let [x, y] = rating_digit_pos(place);
     geom.center(
         index,
-        [
-            466.0 + place as f32 * 30.0 + capsule_digit_shift(digit),
-            32.0,
-        ],
+        [x + capsule_digit_shift(digit), y],
         [0.0, 0.0],
         [0.9, 0.9],
         1.2,
@@ -788,6 +791,21 @@ pub(super) fn spawn_capsules(
                         ))
                         .id();
                     commands.entity(root).add_child(r_ent);
+                    // `sync_vslice_rating_images` shows a script's image in its place.
+                    let image_ent = commands
+                        .spawn((
+                            Sprite::default(),
+                            Anchor::CENTER,
+                            Transform::default(),
+                            Visibility::Hidden,
+                            VSliceRatingImage::new(RatingImageSpot::Digit {
+                                slot,
+                                place,
+                                canvas: sheet.canvas,
+                            }),
+                        ))
+                        .id();
+                    commands.entity(root).add_child(image_ent);
                     digits_center += rating_digit_center(geom, idx, place, digit) * 0.5;
                 }
                 // `animate_vslice_capsules` shows it in place of the digits.
@@ -997,8 +1015,13 @@ pub(crate) fn animate_vslice_capsules(
     let rating_text = |slot: usize| {
         slot_song(slot).and_then(|song| rating_override(look.as_deref(), &model, song, diff))
     };
+    // An image over the digits goes before a text.
+    let has_image = |slot: usize| {
+        slot_song(slot)
+            .is_some_and(|song| rating_image(look.as_deref(), &model, song, diff).is_some())
+    };
     for (rt, mut text, mut vis) in &mut rating_texts {
-        let want = rating_text(rt.slot);
+        let want = rating_text(rt.slot).filter(|_| !has_image(rt.slot));
         let want_vis = if want.is_some() {
             Visibility::Inherited
         } else {
@@ -1014,7 +1037,7 @@ pub(crate) fn animate_vslice_capsules(
         }
     }
     for (rd, mut spr, mut tf, mut vis) in &mut digits {
-        let want_vis = if rating_text(rd.slot).is_some() {
+        let want_vis = if rating_text(rd.slot).is_some() || has_image(rd.slot) {
             Visibility::Hidden
         } else {
             Visibility::Inherited

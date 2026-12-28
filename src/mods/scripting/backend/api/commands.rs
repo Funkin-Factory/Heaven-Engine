@@ -946,6 +946,12 @@ pub enum ScriptCommand {
         slot: String,
         text: String,
     },
+    SetFreeplayImage {
+        slot: String,
+        path: String,
+        x: f32,
+        y: f32,
+    },
     SpawnFreeplaySprite {
         tag: String,
         path: String,

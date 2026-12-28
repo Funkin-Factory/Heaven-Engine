@@ -868,6 +868,8 @@ pub fn tick_main_menu_system(
                     || keys.any_pressed([KeyCode::ArrowUp, KeyCode::KeyW]);
                 let down_held = controls.pressed(keys, Action::UiDown)
                     || keys.any_pressed([KeyCode::ArrowDown, KeyCode::KeyS]);
+                model.player_acted |=
+                    up_held || down_held || left_hit || right_hit || scroll_steps != 0;
                 let step = model
                     .hold_scroll
                     .update(up_held != down_held, up_hit != down_hit, dt_s);

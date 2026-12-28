@@ -4,11 +4,14 @@ pub(crate) mod events;
 pub(crate) mod update;
 
 use bevy::prelude::*;
+use bevy::sprite_render::SpriteMaterial;
 
+use crate::core::render::texture_quality::is_reduced;
 use crate::mods::ModRegistry;
 use crate::play::characters::CharacterRole;
 
 use super::defs::{CameraRainSpec, CharShaderRole, SpriteShaderConfig};
+use super::material::FunkinSpriteMaterial;
 
 pub use attach::attach_stage_and_character_shaders;
 pub(crate) use attach::ensure_character_composite_rt;
@@ -196,6 +199,31 @@ pub(crate) fn aux_path_for_config(cfg: &SpriteShaderConfig) -> Option<&str> {
     cfg.overlay_path
         .as_deref()
         .or(cfg.drop_shadow.alt_mask_path.as_deref())
+}
+
+/// Tells the materials of sprites whose GPU texture was halved (`textureQuality` Low) its full
+/// size, so effects measured in texels (drop shadow, blur, mosaic...) keep their size.
+pub(crate) fn sync_reduced_texture_size(
+    sprites: Query<(&Sprite, &SpriteMaterial<FunkinSpriteMaterial>)>,
+    images: Res<Assets<Image>>,
+    mut materials: ResMut<Assets<FunkinSpriteMaterial>>,
+) {
+    for (sprite, SpriteMaterial(handle)) in &sprites {
+        let size = images
+            .get(&sprite.image)
+            .filter(|image| is_reduced(image))
+            .map_or(0, |image| {
+                image.width().min(0xffff) | (image.height().min(0xffff) << 16)
+            });
+        if materials
+            .get(handle)
+            .is_some_and(|m| m.texture_size != size)
+            && let Some(mut material) = materials.get_mut(handle)
+        {
+            material.texture_size = size;
+            material.uniform.flags.w = size;
+        }
+    }
 }
 
 pub(crate) fn load_aux_handle(

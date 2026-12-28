@@ -145,7 +145,7 @@ impl ScoreRecord {
 }
 
 /// `true` when `a` is a better rank than `b` (`ClearRank::ALL` goes best first).
-fn rank_better(a: ClearRank, b: ClearRank) -> bool {
+pub fn rank_better(a: ClearRank, b: ClearRank) -> bool {
     a.index() < b.index()
 }
 

@@ -11,7 +11,7 @@
 //! - Every texture drawn with linear filtering (all but pixel art) is decoded here and gets an
 //!   alpha bleed pass ([`bleed_transparent_rgb`]) so filtering never mixes the colour hidden in
 //!   transparent texels into sprite edges. Only `nearest` textures use Bevy's loader directly.
-//! - With `TextureQuality::Compressed` (and `Low`, see below) non-pixel-art textures are
+//! - With `TextureQuality::Compressed` and `Low` non-pixel-art textures are
 //!   encoded to BC3 (DXT5) sRGB on a background task and cached on disk under
 //!   `userdata/texture-cache/`. Source assets are never modified.
 //!
@@ -22,14 +22,18 @@
 //! never read on the CPU) are padded. Other textures are compressed only when their size is
 //! already a multiple of 4, otherwise they stay RGBA8 (still GPU-only).
 //!
-//! `Low` (half resolution) is not implemented: atlas layouts and sprite sizes are built by many
-//! callers in pixel units of the full-size sheet, so halving the texture centrally would change
-//! what is drawn. `Low` currently behaves exactly like `Compressed` (logged once).
+//! `Low` also halves the width and height of every texture of at least [`HALF_MIN_PIXELS`]. Atlas
+//! layouts and sprite sizes are built by many callers in pixels of the full-size sheet, so only
+//! the uploaded pixels shrink: the `Image` (and its `GpuImage`) keeps declaring the full size, from
+//! which Bevy computes UVs and quad sizes, and [`upload_reduced_textures`] creates the smaller GPU
+//! texture. Shaders that need the size in texels must not use `textureDimensions` for these (see
+//! `FunkinSpriteUniform::flags`).
 //!
 //! The quality setting is read when a texture is loaded, so a change applies to textures
 //! loaded afterwards (next song or menu load).
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -40,7 +44,13 @@ use bevy::image::{
     ImageSampler, ImageType,
 };
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_asset::{ExtractedAssets, RenderAssets, prepare_assets};
+use bevy::render::render_resource::{
+    DefaultImageSampler, Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor,
+};
+use bevy::render::renderer::{RenderDevice, RenderQueue};
+use bevy::render::texture::GpuImage;
+use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::tasks::AsyncComputeTaskPool;
 use thiserror::Error;
 
@@ -57,6 +67,10 @@ const PARALLEL_MIN_BLOCKS: usize = 4096;
 const MAX_ENCODE_THREADS: usize = 8;
 /// Below this many pixels the alpha bleed pass runs on the calling thread only.
 const BLEED_PARALLEL_MIN_PIXELS: usize = 1 << 20;
+/// `Low` leaves textures with fewer pixels than this at full size: they take little memory.
+pub(crate) const HALF_MIN_PIXELS: u64 = 256 * 256;
+/// Label of an `Image` whose pixels are smaller than the size it declares.
+const REDUCED_LABEL: &str = "heaven_reduced_texture";
 
 /// How a texture is used, which decides its sampler and whether it may be compressed/padded.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -130,6 +144,10 @@ impl TextureLoad {
 pub(crate) enum TextureEncoding {
     Rgba8,
     Bc3,
+    /// RGBA8 at half the width and height.
+    HalfRgba8,
+    /// BC3 at half the width and height.
+    HalfBc3,
 }
 
 impl TextureEncoding {
@@ -137,7 +155,27 @@ impl TextureEncoding {
         match self {
             Self::Rgba8 => "rgba8",
             Self::Bc3 => "bc3",
+            Self::HalfRgba8 => "half-rgba8",
+            Self::HalfBc3 => "half-bc3",
         }
+    }
+
+    fn is_bc3(self) -> bool {
+        matches!(self, Self::Bc3 | Self::HalfBc3)
+    }
+
+    fn is_half(self) -> bool {
+        matches!(self, Self::HalfRgba8 | Self::HalfBc3)
+    }
+
+    /// Size of the uploaded pixels of a `width` x `height` texture. Halved sizes are rounded up
+    /// to a multiple of 4, which BC needs.
+    pub(crate) fn uploaded_size(self, width: u32, height: u32) -> (u32, u32) {
+        let small = u64::from(width) * u64::from(height) < HALF_MIN_PIXELS;
+        if !self.is_half() || small || width < 8 || height < 8 {
+            return (width, height);
+        }
+        (width.div_ceil(8) * 4, height.div_ceil(8) * 4)
     }
 }
 
@@ -156,7 +194,6 @@ const BC_NO: u8 = 2;
 // values are written by `sync_texture_quality` (PreStartup + First) and only read elsewhere.
 static REQUESTED_QUALITY: AtomicU8 = AtomicU8::new(QUALITY_HIGH);
 static BC_SUPPORT: AtomicU8 = AtomicU8::new(BC_UNKNOWN);
-static LOW_FALLBACK_LOGGED: AtomicBool = AtomicBool::new(false);
 static NO_BC_LOGGED: AtomicBool = AtomicBool::new(false);
 
 fn quality_to_u8(q: TextureQuality) -> u8 {
@@ -176,31 +213,27 @@ fn quality_from_u8(v: u8) -> TextureQuality {
 }
 
 /// Encoding for a requested quality. `bc_supported == None` (no render device, e.g. tests or
-/// headless) and `Some(false)` fall back to RGBA8.
+/// headless) and `Some(false)` fall back to RGBA8, at half size for `Low`.
 pub(crate) fn encoding_for(
     requested: TextureQuality,
     bc_supported: Option<bool>,
 ) -> TextureEncoding {
-    if requested == TextureQuality::High {
-        return TextureEncoding::Rgba8;
-    }
+    let (compressed, uncompressed) = match requested {
+        TextureQuality::High => return TextureEncoding::Rgba8,
+        TextureQuality::Compressed => (TextureEncoding::Bc3, TextureEncoding::Rgba8),
+        TextureQuality::Low => (TextureEncoding::HalfBc3, TextureEncoding::HalfRgba8),
+    };
     if bc_supported != Some(true) {
         if bc_supported == Some(false) && !NO_BC_LOGGED.swap(true, Ordering::Relaxed) {
             warn!(
                 "[Textures] textureQuality={} requested, but the GPU does not support BC \
-                 texture compression: using High",
+                 texture compression: textures stay uncompressed",
                 requested.as_str()
             );
         }
-        return TextureEncoding::Rgba8;
+        return uncompressed;
     }
-    if requested == TextureQuality::Low && !LOW_FALLBACK_LOGGED.swap(true, Ordering::Relaxed) {
-        info!(
-            "[Textures] textureQuality=Low is not implemented yet (half resolution needs scaled \
-             atlas layouts); using Compressed"
-        );
-    }
-    TextureEncoding::Bc3
+    compressed
 }
 
 fn current_encoding() -> TextureEncoding {
@@ -213,13 +246,75 @@ fn current_encoding() -> TextureEncoding {
     encoding_for(requested, bc)
 }
 
-/// Registers [`sync_texture_quality`] and [`keep_asset_server`].
+/// Registers [`sync_texture_quality`], [`keep_asset_server`] and [`upload_reduced_textures`].
 pub struct TextureQualityPlugin;
 
 impl Plugin for TextureQualityPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PreStartup, (sync_texture_quality, keep_asset_server))
             .add_systems(First, sync_texture_quality);
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app.add_systems(
+                Render,
+                upload_reduced_textures
+                    .in_set(RenderSystems::PrepareAssets)
+                    .before(prepare_assets::<GpuImage>),
+            );
+        }
+    }
+}
+
+/// Makes `image`, whose pixels were halved, declare the size it had before.
+fn declare_full_size(image: &mut Image, width: u32, height: u32) {
+    let size = &mut image.texture_descriptor.size;
+    if (size.width, size.height) != (width, height) {
+        (size.width, size.height) = (width, height);
+        image.texture_descriptor.label = Some(REDUCED_LABEL);
+    }
+}
+
+/// `true` when the GPU texture of `image` is smaller than the size it declares.
+pub(crate) fn is_reduced(image: &Image) -> bool {
+    image.texture_descriptor.label == Some(REDUCED_LABEL)
+}
+
+/// Uploads the textures halved by `Low` instead of `GpuImage::prepare_asset`, which would create
+/// a texture of the declared size. The resulting `GpuImage` still declares the full size.
+fn upload_reduced_textures(
+    mut extracted: ResMut<ExtractedAssets<GpuImage>>,
+    mut gpu_images: ResMut<RenderAssets<GpuImage>>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+    default_sampler: Res<DefaultImageSampler>,
+) {
+    let reduced = extracted
+        .extracted
+        .extract_if(.., |(_, image)| is_reduced(image) && image.data.is_some());
+    for (id, image) in reduced {
+        let Some(data) = image.data.as_ref() else {
+            continue;
+        };
+        let mut uploaded = image.texture_descriptor.clone();
+        let (width, height) =
+            TextureEncoding::HalfRgba8.uploaded_size(uploaded.size.width, uploaded.size.height);
+        (uploaded.size.width, uploaded.size.height) = (width, height);
+        let texture = device.create_texture_with_data(&queue, &uploaded, image.data_order, data);
+        let texture_view = texture.create_view(&TextureViewDescriptor::default());
+        let sampler = match &image.sampler {
+            ImageSampler::Default => (**default_sampler).clone(),
+            ImageSampler::Descriptor(descriptor) => device.create_sampler(&descriptor.as_wgpu()),
+        };
+        gpu_images.insert(
+            id,
+            GpuImage {
+                texture,
+                texture_view,
+                sampler,
+                texture_descriptor: image.texture_descriptor,
+                texture_view_descriptor: None,
+                had_data: true,
+            },
+        );
     }
 }
 
@@ -335,9 +430,7 @@ fn load_processed(
         return Handle::Strong(strong);
     }
     let server = asset_server.clone();
-    let cache_dir = (encoding == TextureEncoding::Bc3)
-        .then(default_cache_dir)
-        .flatten();
+    let cache_dir = encoding.is_bc3().then(default_cache_dir).flatten();
     let job_path = path.clone();
     // `add_async` registers the handle with this server as `Loading`, so
     // `PlayPreloadTracker` waits on it through `AssetServer::get_load_state`.
@@ -458,7 +551,7 @@ pub(crate) struct PreparedTexture {
 }
 
 /// CPU part of a processed load: optional disk-cache hit, decode, screen-to-alpha conversion,
-/// BC3 padding/encoding and cache write. The returned image is GPU-only.
+/// halving, BC3 padding/encoding and cache write. The returned image is GPU-only.
 pub(crate) fn prepare_texture(
     asset_path: &str,
     bytes: &[u8],
@@ -466,8 +559,9 @@ pub(crate) fn prepare_texture(
     encoding: TextureEncoding,
     cache_dir: Option<&Path>,
 ) -> Result<PreparedTexture, TextureError> {
-    let key =
-        (encoding == TextureEncoding::Bc3).then(|| cache_key(asset_path, bytes, opts, encoding));
+    let key = encoding
+        .is_bc3()
+        .then(|| cache_key(asset_path, bytes, opts, encoding));
     if let (Some(dir), Some(key)) = (cache_dir, key.as_ref())
         && let Some(image) = read_cache(dir, key, opts.sampler())
     {
@@ -515,39 +609,117 @@ pub(crate) fn prepare_texture(
         image,
         from: PreparedFrom::Uncompressed,
     };
-    let Some(key) = key else {
-        return Ok(uncompressed(image));
-    };
-    if image.texture_descriptor.format != TextureFormat::Rgba8UnormSrgb {
-        return Ok(uncompressed(image));
-    }
-    let (width, height) = (image.width(), image.height());
-    if !opts.atlas_only && (!width.is_multiple_of(4) || !height.is_multiple_of(4)) {
+    if encoding == TextureEncoding::Rgba8
+        || image.texture_descriptor.format != TextureFormat::Rgba8UnormSrgb
+    {
         return Ok(uncompressed(image));
     }
-    let Some(rgba) = image.data.take() else {
+    let (mut width, mut height) = (image.width(), image.height());
+    let Some(mut rgba) = image.data.take() else {
         return Ok(uncompressed(image));
     };
-    let Some((padded, pw, ph)) = pad_to_block_multiple(rgba, width, height) else {
-        return Err(TextureError::Decode {
-            path: asset_path.to_string(),
-            message: "pixel data does not match the image size".to_string(),
-        });
+    let decode_error = |message: &str| TextureError::Decode {
+        path: asset_path.to_string(),
+        message: message.to_string(),
     };
-    let Some(bc3) = encode_bc3(&padded, pw, ph) else {
-        return Err(TextureError::Decode {
-            path: asset_path.to_string(),
-            message: "BC3 encoding failed".to_string(),
-        });
+    if opts.atlas_only {
+        // With a multiple of 8, halving maps exactly 2x2 texels to one.
+        let multiple = if encoding.is_half() { 8 } else { 4 };
+        (rgba, width, height) = pad_to_multiple(rgba, width, height, multiple)
+            .ok_or_else(|| decode_error("pixel data does not match the image size"))?;
+    }
+    let (up_width, up_height) = encoding.uploaded_size(width, height);
+    if (up_width, up_height) != (width, height) {
+        rgba = downscale_rgba(&rgba, (width, height), (up_width, up_height))
+            .ok_or_else(|| decode_error("pixel data does not match the image size"))?;
+        bleed_transparent_rgb(&mut rgba, up_width, up_height);
+    }
+    let (Some(key), true) = (
+        key,
+        up_width.is_multiple_of(4) && up_height.is_multiple_of(4),
+    ) else {
+        image.data = Some(rgba);
+        image.texture_descriptor.size.width = up_width;
+        image.texture_descriptor.size.height = up_height;
+        declare_full_size(&mut image, width, height);
+        return Ok(uncompressed(image));
     };
-    drop(padded);
+    let bc3 = encode_bc3(&rgba, up_width, up_height)
+        .ok_or_else(|| decode_error("BC3 encoding failed"))?;
+    drop(rgba);
     if let Some(dir) = cache_dir {
-        write_cache(dir, &key, pw, ph, &bc3);
+        write_cache(dir, &key, width, height, &bc3);
     }
+    let mut image = bc3_image(bc3, up_width, up_height, opts.sampler());
+    declare_full_size(&mut image, width, height);
     Ok(PreparedTexture {
-        image: bc3_image(bc3, pw, ph, opts.sampler()),
+        image,
         from: PreparedFrom::Encoded,
     })
+}
+
+/// Shrinks RGBA8 pixels: every output texel is the average of the area it covers, with colours
+/// weighted by alpha so transparent texels do not tint the edges. Averages sRGB values, the space
+/// the cameras composite in. Returns `None` when `rgba` does not match `from` or a side grows.
+pub(crate) fn downscale_rgba(rgba: &[u8], from: (u32, u32), to: (u32, u32)) -> Option<Vec<u8>> {
+    let (w, h) = (from.0 as usize, from.1 as usize);
+    let (out_w, out_h) = (to.0 as usize, to.1 as usize);
+    if out_w == 0
+        || out_h == 0
+        || out_w > w
+        || out_h > h
+        || rgba.len() != w.checked_mul(h)?.checked_mul(4)?
+    {
+        return None;
+    }
+    // Source texels covered by each output one, with how much of each is covered.
+    let spans = |size: usize, out_size: usize| -> Vec<(Range<usize>, Vec<f32>)> {
+        let ratio = size as f64 / out_size as f64;
+        (0..out_size)
+            .map(|i| {
+                let (start, end) = (i as f64 * ratio, (i + 1) as f64 * ratio);
+                let texels = start.floor() as usize..(end.ceil() as usize).min(size);
+                let weights = texels
+                    .clone()
+                    .map(|t| (end.min((t + 1) as f64) - start.max(t as f64)).max(0.0) as f32)
+                    .collect();
+                (texels, weights)
+            })
+            .collect()
+    };
+    let columns = spans(w, out_w);
+    let mut out = Vec::with_capacity(out_w * out_h * 4);
+    for (rows, row_weights) in spans(h, out_h) {
+        for (cols, col_weights) in &columns {
+            let mut covered = 0.0f32;
+            let mut alpha = 0.0f32;
+            let mut plain = [0.0f32; 3];
+            let mut weighted = [0.0f32; 3];
+            for (y, wy) in rows.clone().zip(&row_weights) {
+                let line = rgba.get((y * w + cols.start) * 4..(y * w + cols.end) * 4)?;
+                for (px, wx) in line.as_chunks::<4>().0.iter().zip(col_weights) {
+                    let weight = wx * wy;
+                    let texel_alpha = f32::from(px[3]) * weight;
+                    covered += weight;
+                    alpha += texel_alpha;
+                    for c in 0..3 {
+                        let value = f32::from(px[c]);
+                        plain[c] += value * weight;
+                        weighted[c] += value * texel_alpha;
+                    }
+                }
+            }
+            let (sum, total) = if alpha > 0.0 {
+                (weighted, alpha)
+            } else {
+                (plain, covered)
+            };
+            // Averages of u8 values: float to int casts saturate, so they cannot wrap.
+            out.extend(sum.map(|c| (c / total).round() as u8));
+            out.push((alpha / covered).round() as u8);
+        }
+    }
+    Some(out)
 }
 
 /// Texels this faint may take their neighbours' colour in [`soften_halo_edges`].
@@ -735,14 +907,15 @@ pub(crate) fn bc3_image(data: Vec<u8>, width: u32, height: u32, sampler: ImageSa
     image
 }
 
-/// Pads RGBA8 pixels with transparent texels at the right/bottom up to a multiple of 4.
+/// Pads RGBA8 pixels with transparent texels at the right/bottom up to a multiple of `multiple`.
 /// Texel `(x, y)` of the source stays at `(x, y)`. Returns `None` if `rgba` is too short.
-pub(crate) fn pad_to_block_multiple(
+pub(crate) fn pad_to_multiple(
     mut rgba: Vec<u8>,
     width: u32,
     height: u32,
+    multiple: u32,
 ) -> Option<(Vec<u8>, u32, u32)> {
-    if width == 0 || height == 0 {
+    if width == 0 || height == 0 || multiple == 0 {
         return None;
     }
     let (w, h) = (width as usize, height as usize);
@@ -751,8 +924,8 @@ pub(crate) fn pad_to_block_multiple(
     if rgba.len() < expected {
         return None;
     }
-    let pw = width.div_ceil(4).checked_mul(4)?;
-    let ph = height.div_ceil(4).checked_mul(4)?;
+    let pw = width.div_ceil(multiple).checked_mul(multiple)?;
+    let ph = height.div_ceil(multiple).checked_mul(multiple)?;
     if pw == width && ph == height {
         rgba.truncate(expected);
         return Some((rgba, width, height));
@@ -845,6 +1018,8 @@ pub(crate) struct TextureCacheKey {
     /// Full identity stored in the file header and compared on read.
     pub ident: String,
     pub file_name: String,
+    /// Tells the size of the stored pixels from the declared size in the file.
+    pub encoding: TextureEncoding,
 }
 
 /// Key from source path + file size + content hash + options + encoding + encoder version.
@@ -865,7 +1040,11 @@ pub(crate) fn cache_key(
         content_hash(bytes)
     );
     let file_name = format!("{:016x}.{CACHE_EXTENSION}", content_hash(ident.as_bytes()));
-    TextureCacheKey { ident, file_name }
+    TextureCacheKey {
+        ident,
+        file_name,
+        encoding,
+    }
 }
 
 /// Stable 64-bit hash (not cryptographic) used for cache keys.
@@ -909,19 +1088,27 @@ pub(crate) fn read_cache(
     let width = read_u32(&buf, at)?;
     let height = read_u32(&buf, at.checked_add(4)?)?;
     at = at.checked_add(8)?;
-    if width == 0 || height == 0 || !width.is_multiple_of(4) || !height.is_multiple_of(4) {
+    let (up_width, up_height) = key.encoding.uploaded_size(width, height);
+    if up_width == 0
+        || up_height == 0
+        || !up_width.is_multiple_of(4)
+        || !up_height.is_multiple_of(4)
+    {
         return None;
     }
-    let blocks = (width as usize / 4).checked_mul(height as usize / 4)?;
+    let blocks = (up_width as usize / 4).checked_mul(up_height as usize / 4)?;
     let expected = blocks.checked_mul(texpresso::Format::Bc3.block_size())?;
     if buf.len().checked_sub(at)? != expected {
         return None;
     }
     buf.drain(..at);
-    Some(bc3_image(buf, width, height, sampler))
+    let mut image = bc3_image(buf, up_width, up_height, sampler);
+    declare_full_size(&mut image, width, height);
+    Some(image)
 }
 
-/// Writes a cache entry atomically (temp file + rename). Failures are logged and ignored: the
+/// Writes a cache entry atomically (temp file + rename). `width` and `height` are the declared
+/// size, which `Low` does not halve. Failures are logged and ignored: the
 /// texture is still used, only the next load pays the encode again.
 pub(crate) fn write_cache(dir: &Path, key: &TextureCacheKey, width: u32, height: u32, data: &[u8]) {
     static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);

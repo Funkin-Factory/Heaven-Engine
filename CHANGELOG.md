@@ -9,11 +9,12 @@ History before this file exists only in `git log`.
 
 ### Added
 
+- Scripting: `set_freeplay_image(slot, path[, x, y])` draws an image in place of a chart's rating in Freeplay: slot `rating:<song>[:<difficulty>]` over each capsule digit, `stars:<song>[:<difficulty>]` instead of the stars, flames and exact rating. QT: Rewired hides Obliterated's rating with its own drawings, which text could not reproduce.
 - Charts can limit the notes on screen: `maxVisibleNotes` in `chart/meta.json`, under `base` or a difficulty, is the most notes drawn at once on each strumline (a Heaven field, V-Slice has none). The nearest notes are drawn and the rest appear as those go away; judging and score do not change. It also replaces the ceiling of 512 notes and 256 holds prepared while loading, so very dense charts need not create sprites mid-song. A value above 500 logs a warning, also shown in the error panel when hot reload is on, with how many notes the chart really needs; an invalid one is reported and ignored. Without the field nothing changes.
 - Mod menu (V-Slice's `ModMenuState` from `preview/public-playtest`), opened from the QuickPanel or Options > Mods: turns mods on and off with the mods they need, orders them with `Ctrl` + up/down, and applies the list by electrocuting the characters in the chairs, which each mod can replace (`ui/mods/characters/mod-bf` and `mod-gf`). See `docs/MOD-MENU.md`. Not included: drag and drop, zip files, one-click downloads, mouse.
 - `mods.json` in the user data folder holds which mods are enabled and their order; it is written by the mod menu and replaces `enabled` and `priority` of the `mod.toml` of the mods it lists. Without the file nothing changes.
 - Menu scripts: `menu_state()` and `on_state_change_end` report `"mods"` in the mod menu, and the editor bridge's `open_menu` accepts it.
-- Freeplay DJ: the idle animations of V-Slice. After 60 s without a key the DJ plays `idleEasterEgg` (Boyfriend and Pico), and after 120 s more Boyfriend watches cartoons on TV, with the music lowered. Any key restarts the count.
+- Freeplay DJ: the idle animations of V-Slice. After 60 s without a key the DJ plays `idleEasterEgg` (Boyfriend and Pico), and after 120 s more Boyfriend watches cartoons on TV, with the music lowered. Moving the selection or changing the difficulty restarts the count.
 - Freeplay & Pause menu mouse wheel scrolling (`core::input::scroll::MouseWheelAccumulator`), capping discrete line notches to one item per tick (even on Windows `±3`-line wheels) and accumulating pixel deltas for trackpads.
 - Pause menu submenus & replay restart (`play::pausesunscene`):
   - Extensible submenu stack (`PauseSubSceneState::enter_submenu` / `exit_submenu`, `PauseMenuAction::OpenSubmenu` / `BackSubmenu`) where submenu items automatically carry a ` >` suffix (e.g. `CHANGE DIFFICULTY >`) and slide right-to-left on entry and left-to-right when backing out via `Backspace`, `Escape`, `Action::Back`, or `Back`.
@@ -614,6 +615,9 @@ History before this file exists only in `git log`.
 
 ### Fixed
 
+- Freeplay: the new-rank animation and the DJ's reaction to it played whenever the score improved, even with the same rank. As in V-Slice, they now need a better rank than the saved one (or a first rank), whatever the score.
+- Freeplay DJ: the easter eggs came up too often. Any key (volume, favorite, screenshot) let the one-minute easter egg play again; now, as in V-Slice, only moving the selection or changing the difficulty does. The wait also stops while the window has no focus, as V-Slice does by default.
+- Options > Performance > Texture Quality: `Low` did the same as `Compressed`. It now also halves the width and height of textures of at least 256x256 pixels, so they take a quarter of the video memory of `Compressed` (and work, uncompressed, on GPUs without BC). Atlas layouts, sprite sizes and the engine's sprite shaders (`openfl_TextureSize` in converted GLSL included) still use the full size; only `textureDimensions` in a mod's own WGSL sees the halved one. Pixel art is not touched.
 - Mod menu: turning off a mod with songs no longer reports its `chart/notes.json` as missing. While the menu faded out, Freeplay rated the songs of the old list again; for the same reason, the songs of a mod just turned on had no rating until the game was restarted.
 - Title screen: `Back` no longer quits the game while the screen fades from or to another one, e.g. right after applying the list of the mod menu.
 - Quitting while textures are still loading no longer panics (`SendError` in `bevy_asset`), which showed the crash dialog in release builds.

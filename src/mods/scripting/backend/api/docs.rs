@@ -374,9 +374,9 @@ pub const SCRIPT_API_CATALOG: &[ScriptApiDoc] = &[
     },
     ScriptApiDoc {
         name: "freeplay_modding",
-        signature: "set_freeplay_locked(song_id, locked) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])",
+        signature: "set_freeplay_locked(song_id, locked) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])",
         category: "menu",
-        summary: "Lock/unlock, hide, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), and custom sprites (empty path removes)",
+        summary: "Lock/unlock, hide, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes)",
     },
     ScriptApiDoc {
         name: "progress",

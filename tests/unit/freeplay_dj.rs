@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::ui::freeplay::vslice::{
-    CARTOON_AFTER_S, CartoonFrames, DjCue, DjFrame, DjIdle, EASTER_EGG_AFTER_S,
+    CARTOON_AFTER_S, CartoonFrames, DjCue, DjFrame, DjIdle, EASTER_EGG_AFTER_S, idle_time_s,
 };
 use crate::ui::results::character::{ClipPlayer, OnFinish, load_atlas};
 use crate::ui::results::data::{FreeplayDjAnimation, FreeplayDjData};
@@ -78,6 +78,15 @@ fn the_time_only_runs_while_he_idles_and_restarts_with_the_player() {
     // The player's return also brings the easter egg back.
     dj.player_acted();
     assert_eq!(idle_loop(&mut dj, EASTER_EGG_AFTER_S).len(), 1);
+}
+
+#[test]
+fn the_wait_stops_while_the_window_has_no_focus() {
+    let mut dj = boyfriend();
+    let away = idle_time_s(EASTER_EGG_AFTER_S * 10.0, false);
+    assert!(idle_loop(&mut dj, away).is_empty());
+    let here = idle_time_s(EASTER_EGG_AFTER_S, true);
+    assert_eq!(idle_loop(&mut dj, here).len(), 1);
 }
 
 #[test]
@@ -162,5 +171,33 @@ fn boyfriends_atlas_has_the_tv_cues() {
         ("LOOP", TV.watch),
     ] {
         assert_eq!(labels.get(label), Some(&frame), "{label}");
+    }
+}
+
+/// `bf.hxc` rolls 10 % for another channel and, of the rest, 33 % for a blink.
+#[test]
+fn the_tv_clips_come_up_as_often_as_in_the_original() {
+    const ROLLS: usize = 20_000;
+    let mut rng = crate::ui::stickers::StickerRng::new(7);
+    let ended = DjFrame {
+        clip: Some(("idle", 0)),
+        ended: Some("cartoon"),
+    };
+    let mut bf = boyfriend();
+    let mut counts = [0usize; 3];
+    for _ in 0..ROLLS {
+        let cues = bf.step(0.04, ended, Some(TV), &mut || rng.range_f32(0.0, 1.0));
+        let [DjCue::Play(_, frame)] = cues.as_slice() else {
+            panic!("one clip per ending, got {cues:?}");
+        };
+        let clip = [TV.change_channel, TV.blink, TV.watch]
+            .iter()
+            .position(|start| start == frame)
+            .expect("a known clip");
+        counts[clip] += 1;
+    }
+    for (count, odds) in counts.into_iter().zip([0.1, 0.9 * 0.33, 0.9 * 0.67]) {
+        let share = count as f64 / ROLLS as f64;
+        assert!((share - odds).abs() < 0.015, "{share} instead of {odds}");
     }
 }

@@ -11,9 +11,10 @@ use bevy::render::render_resource::TextureFormat;
 use crate::animations::animate_atlas::{AnimateAtlas, BakedSheetImage};
 use crate::core::preferences::TextureQuality;
 use crate::core::render::texture_quality::{
-    PreparedFrom, TEXTURE_ENCODER_VERSION, TextureEncoding, TextureLoad, bleed_transparent_rgb,
-    cache_key, encode_bc3, encoding_for, ensure_nearest_sampler, is_nearest_sampler, load_texture,
-    pad_to_block_multiple, prepare_texture, read_cache, soften_halo_edges, write_cache,
+    HALF_MIN_PIXELS, PreparedFrom, TEXTURE_ENCODER_VERSION, TextureEncoding, TextureLoad,
+    bleed_transparent_rgb, cache_key, downscale_rgba, encode_bc3, encoding_for,
+    ensure_nearest_sampler, is_nearest_sampler, is_reduced, load_texture, pad_to_multiple,
+    prepare_texture, read_cache, soften_halo_edges, write_cache,
 };
 
 fn assets_dir() -> PathBuf {
@@ -197,7 +198,7 @@ fn nearest_fallback_never_touches_uploaded_or_already_nearest_images() {
 fn padding_keeps_texel_positions_and_atlas_uvs() {
     let (w, h) = (5u32, 3u32);
     let src: Vec<u8> = (0..w * h * 4).map(|i| (i % 251) as u8 + 1).collect();
-    let (padded, pw, ph) = pad_to_block_multiple(src.clone(), w, h).expect("pad");
+    let (padded, pw, ph) = pad_to_multiple(src.clone(), w, h, 4).expect("pad");
     assert_eq!((pw, ph), (8, 4));
     for y in 0..ph {
         for x in 0..pw {
@@ -221,12 +222,12 @@ fn padding_keeps_texel_positions_and_atlas_uvs() {
     // Already aligned images are returned without copying.
     let aligned = vec![7u8; 8 * 4 * 4];
     let ptr = aligned.as_ptr();
-    let (same, aw, ah) = pad_to_block_multiple(aligned, 8, 4).expect("pad aligned");
+    let (same, aw, ah) = pad_to_multiple(aligned, 8, 4, 4).expect("pad aligned");
     assert_eq!((aw, ah), (8, 4));
     assert_eq!(same.as_ptr(), ptr);
-    assert!(pad_to_block_multiple(vec![0; 3], 5, 3).is_none());
-    assert!(pad_to_block_multiple(vec![], 0, 3).is_none());
-    assert!(pad_to_block_multiple(vec![], 5, 0).is_none());
+    assert!(pad_to_multiple(vec![0; 3], 5, 3, 4).is_none());
+    assert!(pad_to_multiple(vec![], 0, 3, 4).is_none());
+    assert!(pad_to_multiple(vec![], 5, 0, 4).is_none());
 }
 
 #[test]
@@ -536,16 +537,15 @@ fn pixel_art_and_high_quality_are_never_compressed() {
     );
     assert_eq!(
         encoding_for(TextureQuality::Low, Some(true)),
-        TextureEncoding::Bc3,
-        "Low currently behaves like Compressed"
+        TextureEncoding::HalfBc3
     );
     assert_eq!(
         encoding_for(TextureQuality::Low, Some(false)),
-        TextureEncoding::Rgba8
+        TextureEncoding::HalfRgba8
     );
     assert_eq!(
         encoding_for(TextureQuality::Low, None),
-        TextureEncoding::Rgba8
+        TextureEncoding::HalfRgba8
     );
 }
 
@@ -784,4 +784,118 @@ fn a_texture_that_finishes_after_quitting_still_has_a_server() {
     // Without a server the send fails, the task panics and the asset is dropped with it.
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(Arc::strong_count(&mark), 2);
+}
+
+/// 727x234 RGBA sprite, big enough for `Low` to halve it.
+const LARGE_PNG: &str = "ui/loading/mic-stand.png";
+
+#[test]
+fn downscaling_averages_the_covered_area_weighted_by_alpha() {
+    // 4x2 to 2x1: opaque red next to transparent white, then only transparent texels.
+    let rgba = [
+        [200, 0, 0, 255],
+        [255, 255, 255, 0],
+        [10, 20, 30, 0],
+        [10, 20, 30, 0],
+        [200, 0, 0, 255],
+        [255, 255, 255, 0],
+        [10, 20, 30, 0],
+        [10, 20, 30, 0],
+    ]
+    .concat();
+    assert_eq!(
+        downscale_rgba(&rgba, (4, 2), (2, 1)),
+        Some(vec![200, 0, 0, 128, 10, 20, 30, 0])
+    );
+    // 3x1 to 2x1: the middle texel counts half in each output texel.
+    let rgba = [[0, 0, 0, 255], [90, 90, 90, 255], [180, 180, 180, 255]].concat();
+    assert_eq!(
+        downscale_rgba(&rgba, (3, 1), (2, 1)),
+        Some(vec![30, 30, 30, 255, 150, 150, 150, 255])
+    );
+    assert_eq!(downscale_rgba(&rgba, (2, 1), (1, 1)), None, "wrong size");
+    assert_eq!(downscale_rgba(&rgba, (3, 1), (4, 1)), None, "never grows");
+}
+
+/// `Low` uploads a quarter of the pixels, while the image keeps declaring the size that atlas
+/// layouts and sprites use.
+#[test]
+fn low_quality_halves_the_pixels_but_not_the_declared_size() {
+    let prepare = |path: &str, opts, encoding| {
+        prepare_texture(path, &asset_bytes(path), opts, encoding, None)
+            .expect("prepare")
+            .image
+    };
+    let len = |image: &Image| image.data.as_ref().map_or(0, Vec::len);
+
+    // An atlas is padded to a multiple of 8, so frames shrink by exactly 2.
+    let atlas = prepare(
+        LARGE_PNG,
+        TextureLoad::atlas(false),
+        TextureEncoding::HalfBc3,
+    );
+    assert!(is_reduced(&atlas));
+    assert_eq!((atlas.width(), atlas.height()), (728, 240));
+    assert_eq!(
+        atlas.texture_descriptor.format,
+        TextureFormat::Bc3RgbaUnormSrgb
+    );
+    assert_eq!(len(&atlas), 364 * 120);
+
+    // Sprites that draw the whole image read its size: it is the real one, never padded.
+    let plain = prepare(LARGE_PNG, TextureLoad::PLAIN, TextureEncoding::HalfBc3);
+    assert!(is_reduced(&plain));
+    assert_eq!((plain.width(), plain.height()), (727, 234));
+    assert_eq!(len(&plain), 364 * 120);
+
+    // Without BC support it still takes a quarter of the memory.
+    let rgba = prepare(LARGE_PNG, TextureLoad::PLAIN, TextureEncoding::HalfRgba8);
+    assert!(is_reduced(&rgba));
+    assert_eq!((rgba.width(), rgba.height()), (727, 234));
+    assert_eq!(
+        rgba.texture_descriptor.format,
+        TextureFormat::Rgba8UnormSrgb
+    );
+    let full = prepare(LARGE_PNG, TextureLoad::PLAIN, TextureEncoding::Rgba8);
+    assert!(!is_reduced(&full));
+    let mut expected = downscale_rgba(
+        full.data.as_deref().expect("pixels"),
+        (727, 234),
+        (364, 120),
+    )
+    .expect("downscale");
+    assert!(bleed_transparent_rgb(&mut expected, 364, 120));
+    assert!(rgba.data == Some(expected), "not the halved source pixels");
+
+    // Small textures and the other qualities keep every pixel.
+    const { assert!(32 * 32 < HALF_MIN_PIXELS) };
+    let small = prepare(EVEN_PNG, TextureLoad::PLAIN, TextureEncoding::HalfBc3);
+    assert!(!is_reduced(&small));
+    assert_eq!(len(&small), 32 * 32);
+    let compressed = prepare(LARGE_PNG, TextureLoad::atlas(false), TextureEncoding::Bc3);
+    assert!(!is_reduced(&compressed));
+    assert_eq!(len(&compressed), 728 * 236);
+}
+
+#[test]
+fn low_quality_has_its_own_cache_entries() {
+    let dir = temp_cache_dir("low");
+    let bytes = asset_bytes(LARGE_PNG);
+    let prepare = |encoding| {
+        prepare_texture(LARGE_PNG, &bytes, TextureLoad::PLAIN, encoding, Some(&dir))
+            .expect("prepare")
+    };
+    let atlas = TextureLoad::atlas(false);
+    prepare_texture(LARGE_PNG, &bytes, atlas, TextureEncoding::Bc3, Some(&dir)).expect("prepare");
+    let first = prepare(TextureEncoding::HalfBc3);
+    assert_eq!(first.from, PreparedFrom::Encoded, "not the Compressed one");
+    let second = prepare(TextureEncoding::HalfBc3);
+    assert_eq!(second.from, PreparedFrom::Cache);
+    assert!(is_reduced(&second.image));
+    assert_eq!(first.image.data, second.image.data);
+    assert_eq!(
+        first.image.texture_descriptor,
+        second.image.texture_descriptor
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

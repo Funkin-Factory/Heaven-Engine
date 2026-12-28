@@ -767,7 +767,7 @@ const SETTINGS: &[SettingDef] = &[
         aliases: &["texturecompression"],
         category: SettingCategory::Performance,
         label: "Texture Quality",
-        description: "Compressed uses ~4x less video memory (BC3). Applies on next load.",
+        description: "Compressed: ~4x less video memory. Low: ~16x, blurry. Applies on next load.",
         kind: SettingKind::Choice {
             options: &[
                 choice("High", "High"),

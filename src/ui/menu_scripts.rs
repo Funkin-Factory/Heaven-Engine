@@ -151,6 +151,23 @@ impl FreeplayPick<'_> {
     }
 }
 
+/// Script image in place of a chart's rating digits or stars.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FreeplayScriptImage {
+    pub path: String,
+    /// Pixels right and down of where the engine puts it.
+    pub offset: [f32; 2],
+}
+
+/// Whether `set_freeplay_image` knows `slot`: `rating:<song>[:<difficulty>]` or
+/// `stars:<song>[:<difficulty>]`.
+pub(crate) fn is_freeplay_image_slot(slot: &str) -> bool {
+    slot.split_once(':').is_some_and(|(kind, song)| {
+        !song.is_empty()
+            && (kind.eq_ignore_ascii_case("rating") || kind.eq_ignore_ascii_case("stars"))
+    })
+}
+
 /// Script-spawned custom sprite in the Freeplay scene.
 #[derive(Debug, Clone)]
 pub struct FreeplayScriptSprite {
@@ -214,6 +231,8 @@ pub struct MenuScriptLook {
     pub freeplay_hidden: HashMap<String, bool>,
     /// Script text overrides for Freeplay (`"title"`, `"ost"`, `"hint"`, or `"capsule:<id>"`).
     pub freeplay_texts: HashMap<String, String>,
+    /// Script images in place of a chart's rating (`"rating:…"` and `"stars:…"` slots).
+    pub freeplay_images: HashMap<String, FreeplayScriptImage>,
     /// Script-spawned custom Freeplay sprites keyed by tag.
     pub freeplay_sprites: HashMap<String, FreeplayScriptSprite>,
     /// Custom title screen background image path and uniform scale.
@@ -302,6 +321,41 @@ impl MenuScriptLook {
     pub fn freeplay_rating_text(&self, song_id: &str, difficulty: &str) -> Option<&str> {
         self.freeplay_text(&format!("rating:{song_id}:{difficulty}"))
             .or_else(|| self.freeplay_text(&format!("rating:{song_id}")))
+    }
+
+    /// Image of `song_id`'s `difficulty` chart in `slot` (`rating` or `stars`): the entry
+    /// `<slot>:<song>:<difficulty>`, else `<slot>:<song>`.
+    fn freeplay_image(
+        &self,
+        slot: &str,
+        song_id: &str,
+        difficulty: &str,
+    ) -> Option<&FreeplayScriptImage> {
+        if self.freeplay_images.is_empty() {
+            return None;
+        }
+        let song = format!("{slot}:{song_id}").to_ascii_lowercase();
+        self.freeplay_images
+            .get(&format!("{song}:{}", difficulty.to_ascii_lowercase()))
+            .or_else(|| self.freeplay_images.get(&song))
+    }
+
+    /// Image drawn in place of each rating digit of that chart's capsule.
+    pub fn freeplay_rating_image(
+        &self,
+        song_id: &str,
+        difficulty: &str,
+    ) -> Option<&FreeplayScriptImage> {
+        self.freeplay_image("rating", song_id, difficulty)
+    }
+
+    /// Image drawn in place of that chart's stars.
+    pub fn freeplay_stars_image(
+        &self,
+        song_id: &str,
+        difficulty: &str,
+    ) -> Option<&FreeplayScriptImage> {
+        self.freeplay_image("stars", song_id, difficulty)
     }
 
     /// Takes the song a menu script asked to play, if any.
@@ -571,6 +625,22 @@ impl MenuScriptLook {
                 };
                 if changed && !live {
                     self.generation = self.generation.wrapping_add(1);
+                }
+                return true;
+            }
+            // Freeplay reads these every frame, so the screen is not rebuilt.
+            ScriptCommand::SetFreeplayImage { slot, path, x, y } => {
+                let key = slot.to_ascii_lowercase();
+                if path.is_empty() {
+                    self.freeplay_images.remove(&key);
+                } else {
+                    self.freeplay_images.insert(
+                        key,
+                        FreeplayScriptImage {
+                            path: path.clone(),
+                            offset: [*x, *y],
+                        },
+                    );
                 }
                 return true;
             }

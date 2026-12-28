@@ -10,7 +10,7 @@
 use bevy::prelude::*;
 
 use crate::core::missing_assets::report_user_file;
-use crate::core::save::{GameSave, ScoreRecord};
+use crate::core::save::{GameSave, ScoreRecord, rank_better};
 use crate::mods::ModRegistry;
 use crate::mods::scripting::ScriptHost;
 
@@ -33,9 +33,11 @@ pub(crate) fn apply_play_results(playlist: &mut PlayStatePlaylist, save: &mut Ga
     if let Some(result) = playlist.pending_song_result.take() {
         let (id, key, record) = record(result);
         let previous_rank = save.song_score(&id, &key).map(ScoreRecord::rank);
+        let rank = record.rank();
         let new_highscore = save.record_song(&id, &key, record);
         if !playlist.is_story_mode {
             playlist.new_highscore = new_highscore;
+            playlist.new_rank = previous_rank.is_none_or(|old| rank_better(rank, old));
             playlist.previous_rank = previous_rank;
         }
     }

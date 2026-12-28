@@ -14,7 +14,7 @@ import bevy_render::color_operations::linear_to_srgb as out_linear_to_srgb;
 import bevy_render::color_operations::linear_rgb_to_oklab;
 
 struct FunkinSpriteUniform {
-    // .x = mode_flags, .y = extra_flags, .z = blend_mode, .w = reserved
+    // .x = mode_flags, .y = extra_flags, .z = blend_mode, .w = full texture size (see full_texture_size)
     flags: vec4<u32>,
     // .x = uTime, .y = building alphaShit, .z = wiggleSpeed, .w = wiggleFreq
     time_and_extra: vec4<f32>,
@@ -312,6 +312,16 @@ fn blend_overlay(base: vec4<f32>, blend: vec4<f32>) -> vec4<f32> {
     );
 }
 
+// Size of the sprite's texture in its own texels. With `textureQuality` Low the one on the GPU is
+// smaller, and `flags.w` holds the real size (width | height << 16).
+fn full_texture_size() -> vec2<f32> {
+    let packed = fx.flags.w;
+    if packed != 0u {
+        return vec2<f32>(f32(packed & 0xffffu), f32(packed >> 16u));
+    }
+    return max(vec2<f32>(textureDimensions(texture)), vec2<f32>(1.0));
+}
+
 @fragment
 fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let mode_flags = fx.flags.x;
@@ -325,7 +335,7 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let frame_min = min(uv00, uv11);
     let frame_max = max(uv00, uv11);
     let frame_span = max(frame_max - frame_min, vec2<f32>(1e-5));
-    let tex_size = max(vec2<f32>(textureDimensions(texture)), vec2<f32>(1.0));
+    let tex_size = full_texture_size();
     let tex_ratio = 1.0 / tex_size;
 
     let input_premultiplied = (extra_flags & FLAG_PREMULTIPLIED_INPUT) != 0u;

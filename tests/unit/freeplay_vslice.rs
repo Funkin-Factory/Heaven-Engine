@@ -570,3 +570,21 @@ fn ratings_climb_from_stars_to_fire_to_blue_fire() {
     assert_eq!(exact_rating_text(Some(12.0)), "12.00");
     assert_eq!(exact_rating_text(None), "");
 }
+
+#[test]
+fn a_rating_image_is_centred_on_the_digit_it_replaces() {
+    use crate::ui::freeplay::vslice::digit_image_pos;
+    // QT: Rewired's question mark (36 px) over a V-Slice digit (41 px).
+    assert_eq!(
+        digit_image_pos(0, [41.0, 67.0], [36.0, 67.0]),
+        [468.5, 32.0]
+    );
+    assert_eq!(
+        digit_image_pos(1, [41.0, 67.0], [41.0, 67.0]),
+        [496.0, 32.0]
+    );
+    assert_eq!(
+        digit_image_pos(0, [41.0, 67.0], [61.0, 87.0]),
+        [456.0, 22.0]
+    );
+}

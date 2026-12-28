@@ -492,6 +492,7 @@ fn manage_play_scene_transitions(
         playlist.pending_song_result = None;
         playlist.pending_level_result = None;
         playlist.new_highscore = false;
+        playlist.new_rank = false;
         playlist.previous_rank = None;
         playlist.last_replay = None;
         playlist.sticker_pack = None;
@@ -928,6 +929,7 @@ fn results_params(
         song_sticker_pack: chart.sticker_pack.clone(),
         script_sticker_pack: playlist.sticker_pack.clone(),
         new_highscore: playlist.new_highscore,
+        new_rank: playlist.new_rank,
         previous_rank: playlist.previous_rank,
         // Story results are the whole level; a replay is one song.
         replay: resolve_results_replay_path(

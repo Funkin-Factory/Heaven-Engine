@@ -34,7 +34,7 @@ use crate::ui::genesis_style::{
     flx, lerp_factor, load_menu_image, png_size, rect_tl, vcr_font, vcr_text,
 };
 use crate::ui::main_menu::{FreeplaySongEntry, MainMenuState, MainMenuSubScreen};
-use crate::ui::menu_scripts::MenuScriptLook;
+use crate::ui::menu_scripts::{FreeplayScriptImage, MenuScriptLook};
 use crate::ui::menu_shared::{
     ActiveScene, AppScene, MenuReturnScreen, MenuSharedState, PendingSongLaunch, play_menu_sfx,
 };
@@ -64,6 +64,7 @@ mod dj;
 mod letters;
 mod rank;
 mod rating;
+mod rating_images;
 mod replays;
 mod score;
 mod screen;
@@ -76,6 +77,7 @@ pub(crate) use dj::*;
 pub(crate) use letters::*;
 pub(crate) use rank::*;
 pub(crate) use rating::*;
+pub(crate) use rating_images::*;
 use replays::*;
 pub(crate) use score::*;
 pub(crate) use screen::*;
@@ -454,6 +456,7 @@ pub(crate) struct VSliceQueries<'w, 's> {
             Without<VSliceScrollBanner>,
         ),
     >,
+    windows: Query<'w, 's, &'static Window>,
     exact_rating:
         Query<'w, 's, &'static mut Text2d, (With<VSliceExactRating>, Without<VSliceScrollBanner>)>,
     rating_plus: Query<
@@ -545,11 +548,38 @@ pub(crate) fn rating_override<'a>(
     song: &FreeplaySongEntry,
     diff: &str,
 ) -> Option<&'a str> {
-    let look = look?;
-    let difficulty = model
+    look?.freeplay_rating_text(&song.id, chart_difficulty(model, song, diff))
+}
+
+/// Engine id of the chart `song` plays at `diff` for the current character.
+fn chart_difficulty<'a>(
+    model: &'a FreeplayModel,
+    song: &'a FreeplaySongEntry,
+    diff: &'a str,
+) -> &'a str {
+    model
         .chart_for(&song.charts, diff)
-        .map_or(diff, |c| c.difficulty.as_str());
-    look.freeplay_rating_text(&song.id, difficulty)
+        .map_or(diff, |c| c.difficulty.as_str())
+}
+
+/// Image a script shows in place of that chart's rating digits, like [`rating_override`].
+pub(crate) fn rating_image<'a>(
+    look: Option<&'a MenuScriptLook>,
+    model: &FreeplayModel,
+    song: &FreeplaySongEntry,
+    diff: &str,
+) -> Option<&'a FreeplayScriptImage> {
+    look?.freeplay_rating_image(&song.id, chart_difficulty(model, song, diff))
+}
+
+/// Image a script shows in place of that chart's stars, like [`rating_override`].
+pub(crate) fn stars_image<'a>(
+    look: Option<&'a MenuScriptLook>,
+    model: &FreeplayModel,
+    song: &FreeplaySongEntry,
+    diff: &str,
+) -> Option<&'a FreeplayScriptImage> {
+    look?.freeplay_stars_image(&song.id, chart_difficulty(model, song, diff))
 }
 
 pub(crate) fn parse_hex_color(hex: &str, fallback: Color) -> Color {
@@ -1065,11 +1095,11 @@ pub(crate) fn draw_vslice_freeplay_system(
     let now_s = view.screen_time_s;
     let dj_exit_s = view.transition.exit_s;
     let view_dj_y = view.transition.char_select_offset(-175.0);
-    // `onPlayerAction`: the wheel moves the selection without a key.
-    let player_acted = keys
-        .as_deref()
-        .is_some_and(|keys| keys.get_just_pressed().next().is_some())
+    // `onPlayerAction`: only what moves the selection or the difficulty. Any other key (volume,
+    // favorite, screenshot) neither restarts the DJ's wait nor lets the easter egg repeat.
+    let player_acted = std::mem::take(&mut model.player_acted)
         || view.selected_slot != model.selected_slot(menu.song_idx);
+    let focused = q.windows.is_empty() || q.windows.iter().any(|window| window.focused);
     let anims = &mut *view;
     if let Some(dj_anim) = &mut anims.dj_anim {
         let _ = dj_anim.update(
@@ -1087,6 +1117,7 @@ pub(crate) fn draw_vslice_freeplay_system(
                 idle.player_acted();
             }
             step_dj_idle(
+                idle_time_s(dt, focused),
                 dt,
                 dj_anim,
                 idle,
@@ -1282,15 +1313,20 @@ pub(crate) fn draw_vslice_freeplay_system(
     }
 
     // Rating shown by the stars and flames; Random has neither, and neither has a chart whose
-    // rating a script replaced with text (`rating:<song>` slot), which shows that text.
+    // rating a script replaced: with text (`rating:<song>` slot), which shows that text, or
+    // with an image in place of the stars.
     let rating_text = cur_song
         .as_ref()
         .and_then(|song| rating_override(look_ref, &model, song, &diff));
+    let has_stars_image = cur_song
+        .as_ref()
+        .is_some_and(|song| stars_image(look_ref, &model, song, &diff).is_some());
     let rating = cur_song
         .as_ref()
-        .filter(|_| rating_text.is_none())
+        .filter(|_| rating_text.is_none() && !has_stars_image)
         .map(|song| model.song_rating(song, &diff).unwrap_or(0));
     let exact = match rating_text {
+        _ if has_stars_image => String::new(),
         Some(text) => text.to_string(),
         None => exact_rating_text(
             cur_song

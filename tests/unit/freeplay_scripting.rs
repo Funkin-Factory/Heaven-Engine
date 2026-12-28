@@ -358,3 +358,61 @@ fn scripts_replace_freeplay_ratings_per_song_or_chart() {
     assert!(set(&mut look, "title", "QT"));
     assert_eq!(look.generation, after_title);
 }
+
+#[test]
+fn scripts_replace_freeplay_ratings_with_images_in_both_languages() {
+    let mods = empty_registry();
+    let set = r#"
+        set_freeplay_image("rating:Obliterated:erect", "freeplay/question");
+        set_freeplay_image("stars:obliterated", "freeplay/stars.png", 83, 12.5);
+    "#;
+    let clear = r#"set_freeplay_image("rating:obliterated:erect", "");"#;
+    let wrong = r#"set_freeplay_image("title", "freeplay/question");"#;
+    for ext in ["rhai", "lua"] {
+        let hook = |body: &str| match ext {
+            "rhai" => format!("fn on_freeplay_open(e) {{ {body} }}"),
+            _ => format!("function on_freeplay_open(e) {body} end"),
+        };
+        let mut look = MenuScriptLook::default();
+        let run = |look: &mut MenuScriptLook, body: &str| {
+            let mut host = ScriptHost::with_default_backends();
+            host.load_source(
+                ext,
+                ScriptSource::inline(format!("images.{ext}"), "test", hook(body)),
+            )
+            .expect("script should compile");
+            let mut store = ModStore::default();
+            let mut ctx = host.make_context(Default::default(), &mods, &mut store);
+            let mut ev = ScriptEvent::new(HookKind::FreeplayOpen);
+            host.dispatch(&HookKind::FreeplayOpen, &mut ev, &mut ctx);
+            let ctx = host.finalize_context(ctx, &mut store);
+            for cmd in &ctx.commands {
+                look.apply(cmd);
+            }
+            host.runtime_errors.len()
+        };
+
+        let generation = look.generation;
+        assert_eq!(run(&mut look, set), 0, "{ext}");
+        let digits = look.freeplay_rating_image("obliterated", "erect");
+        assert_eq!(
+            digits.map(|i| (i.path.as_str(), i.offset)),
+            Some(("freeplay/question.png", [0.0, 0.0])),
+            "{ext}"
+        );
+        assert_eq!(look.freeplay_rating_image("obliterated", "hard"), None);
+        // Without a difficulty, every chart of the song.
+        let stars = look.freeplay_stars_image("obliterated", "hard");
+        assert_eq!(
+            stars.map(|i| (i.path.as_str(), i.offset)),
+            Some(("freeplay/stars.png", [83.0, 12.5])),
+            "{ext}"
+        );
+        assert_eq!(look.freeplay_stars_image("blissful", "hard"), None);
+
+        assert_eq!(run(&mut look, clear), 0, "{ext}");
+        assert_eq!(look.freeplay_rating_image("obliterated", "erect"), None);
+        assert_eq!(look.generation, generation, "{ext}: images update live");
+        assert_eq!(run(&mut look, wrong), 1, "{ext}: unknown slots are errors");
+    }
+}

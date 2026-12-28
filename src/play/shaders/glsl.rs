@@ -14,7 +14,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 /// Bumped whenever the output for the same source changes, so stale cache entries are ignored.
-const CONVERTER_VERSION: u32 = 1;
+const CONVERTER_VERSION: u32 = 2;
 /// Floats available to a shader's uniforms (`FunkinSpriteUniform::custom_0..custom_3`).
 pub const MAX_UNIFORM_FLOATS: usize = 16;
 
@@ -520,6 +520,11 @@ var<private> heaven_mesh_position: vec4<f32>;
 
 fn heaven_uv() -> vec2<f32> { return heaven_mesh_uv; }
 fn heaven_tex_size() -> vec2<f32> {
+    // The texture on the GPU is smaller than the real one with `textureQuality` Low.
+    let packed = heaven_fx.flags.w;
+    if packed != 0u {
+        return vec2<f32>(f32(packed & 0xffffu), f32(packed >> 16u));
+    }
     return max(vec2<f32>(textureDimensions(heaven_texture)), vec2<f32>(1.0));
 }
 fn heaven_frag_coord() -> vec4<f32> { return heaven_mesh_position; }

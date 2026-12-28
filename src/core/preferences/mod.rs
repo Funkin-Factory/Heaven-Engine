@@ -24,8 +24,8 @@ const PREFERENCES_SCHEMA_VERSION: &str = "2.1.1";
 /// GPU texture memory/quality trade-off for large projects on weaker hardware.
 ///
 /// `High` uploads textures as decoded RGBA8. `Compressed` encodes them to BC3 (~4x less VRAM and
-/// upload memory). `Low` is reserved for future half-resolution support and currently behaves like
-/// `Compressed`. Pixel-art (nearest-sampled) textures are never compressed or downscaled.
+/// upload memory). `Low` also halves their width and height (~16x less than `High`). Pixel-art
+/// (nearest-sampled) textures are never compressed or downscaled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum TextureQuality {
     #[default]

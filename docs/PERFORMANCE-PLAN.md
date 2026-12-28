@@ -124,8 +124,9 @@ versioned stems):
      2.0.2 (MIT), cached atomically under `userdata/texture-cache/`, awaited by `PlayPreloadTracker`.
      ~4× less VRAM; `stress` warm-cache load time drops from 1.036 s to 0.841 s with no visual
      degradation.
-   - `Low`: reserved for future half-resolution support (currently logs once and maps to
-     `Compressed`, because halving textures requires scaling atlas layouts and CPU-read sizes).
+   - `Low`: `Compressed` at half the width and height (textures of at least 256x256 pixels), RGBA8
+     when the GPU has no BC support. The image keeps declaring its full size, so atlas layouts and
+     sizes read on the CPU do not change.
    - Pixel-art textures (`nearest`) are never compressed.
 
 ### Phase 4: loading, parsing and transitions — **Done**
@@ -144,8 +145,7 @@ versioned stems):
 
 - Alternative allocator (`mimalloc`): not needed for current targets; measure before adopting.
 - Splitting the `heaven` monolith into crates: build-time and ownership improvement, not RAM.
-- True half-resolution for `TextureQuality::Low` (requires scaled atlas layouts) and cache size
-  cap / LRU eviction for `userdata/texture-cache/`.
+- Cache size cap / LRU eviction for `userdata/texture-cache/`.
 
 ## 3. Targets — **All met**
 

@@ -235,6 +235,9 @@ pub(crate) struct FreeplayModel {
     pub(crate) random_selected: bool,
     /// Repeats Up/Down while held.
     pub(crate) hold_scroll: HoldScroll,
+    /// The player moved the selection or the difficulty since the view last looked
+    /// (V-Slice's calls to `dj.onPlayerAction`).
+    pub(crate) player_acted: bool,
 }
 
 /// V-Slice `handleDirectionalInput`: a held direction repeats every 0.07 s after 0.9 s.
@@ -339,6 +342,7 @@ impl Default for FreeplayModel {
             list: Vec::new(),
             random_selected: false,
             hold_scroll: HoldScroll::default(),
+            player_acted: false,
         }
     }
 }

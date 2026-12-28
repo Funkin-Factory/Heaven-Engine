@@ -330,6 +330,32 @@ fn api_set_freeplay_text(
     Ok(ScriptValue::Null)
 }
 
+fn api_set_freeplay_image(
+    ctx: &mut ScriptContext,
+    args: &[ScriptValue],
+) -> Result<ScriptValue, String> {
+    let slot = arg_str(args, 0)?.trim().to_string();
+    if !crate::ui::menu_scripts::is_freeplay_image_slot(&slot) {
+        return Err(format!(
+            "unknown Freeplay image slot '{slot}' (use \"rating:<song_id>[:<difficulty>]\" or \"stars:<song_id>[:<difficulty>]\")"
+        ));
+    }
+    let path = image_path(arg_str(args, 1)?)?;
+    let x = if args.len() > 2 {
+        arg_f32(args, 2)?
+    } else {
+        0.0
+    };
+    let y = if args.len() > 3 {
+        arg_f32(args, 3)?
+    } else {
+        0.0
+    };
+    ctx.commands
+        .push(ScriptCommand::SetFreeplayImage { slot, path, x, y });
+    Ok(ScriptValue::Null)
+}
+
 fn api_spawn_freeplay_sprite(
     ctx: &mut ScriptContext,
     args: &[ScriptValue],
@@ -582,6 +608,7 @@ pub fn api_entries() -> Vec<ScriptApiEntry> {
         ),
         ScriptApiEntry::new(&["set_freeplay_hidden"], &[2], api_set_freeplay_hidden),
         ScriptApiEntry::new(&["set_freeplay_text"], &[2], api_set_freeplay_text),
+        ScriptApiEntry::new(&["set_freeplay_image"], &[2, 3, 4], api_set_freeplay_image),
         ScriptApiEntry::new(
             &["spawn_freeplay_sprite"],
             &[2, 4, 5, 6],

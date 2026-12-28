@@ -342,9 +342,16 @@ impl DjTv {
     }
 }
 
-/// One frame of the DJ's idle clips and the TV.
+/// How much of a frame of `dt_s` counts as waiting for the player: V-Slice stops while its
+/// window has no focus (`FlxG.autoPause`), so nobody comes back to a DJ who fell asleep.
+pub(crate) fn idle_time_s(dt_s: f32, focused: bool) -> f32 {
+    if focused { dt_s } else { 0.0 }
+}
+
+/// One frame of the DJ's idle clips and the TV; `idle_s` is what [`idle_time_s`] counts of it.
 #[allow(clippy::too_many_arguments)] // The DJ, the TV and the resources its sounds need.
 pub(super) fn step_dj_idle(
+    idle_s: f32,
     dt_s: f32,
     dj: &mut CharacterAnim,
     idle: &mut DjIdle,
@@ -359,7 +366,7 @@ pub(super) fn step_dj_idle(
         clip: dj.current_clip().zip(dj.current_frame()),
         ended: dj.ended_clip(),
     };
-    let mut cues = idle.step(dt_s, now, frames, &mut || tv.roll());
+    let mut cues = idle.step(idle_s, now, frames, &mut || tv.roll());
     if let Some(sources) = assets.audio_sources.as_deref()
         && tv.step(dt_s, commands, &assets.asset_server, sources, sinks, shared)
         && let Some(frames) = frames

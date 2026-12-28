@@ -179,8 +179,11 @@ impl Plugin for FunkinShadersPlugin {
         )
         .add_systems(
             PostUpdate,
-            stage_blend_mask::follow_stage_camera_with_masks
-                .before(bevy::transform::TransformSystems::Propagate),
+            (
+                stage_blend_mask::follow_stage_camera_with_masks
+                    .before(bevy::transform::TransformSystems::Propagate),
+                systems::sync_reduced_texture_size.before(bevy::asset::AssetEventSystems),
+            ),
         );
     }
 }
