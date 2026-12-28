@@ -7,7 +7,9 @@ use bevy::prelude::*;
 use crate::play::notes::NoteStyle;
 use crate::play::notes::data::{ActiveHold, NoteDirection, NoteSprite, SongNoteData};
 use crate::play::notes::render::sync_arrow_visuals;
-use crate::play::notes::render::visual_pools::{spawn_strumline_and_pools, warm_pool_counts};
+use crate::play::notes::render::visual_pools::{
+    HIGH_MAX_VISIBLE_NOTES, high_note_limit_warning, spawn_strumline_and_pools, warm_pool_counts,
+};
 use crate::play::notes::render::visuals::{
     AnimClipFrames, NoteVisual, NoteskinAssets, ReceptorVisual, StrumlineSkins,
 };
@@ -222,6 +224,84 @@ fn note_pool_grows_when_more_notes_are_visible_than_sprites() {
     let (pool_len, assigned) = player_pool(&mut world);
     assert!(pool_len >= dense, "pool grew to {pool_len}, need {dense}");
     assert_eq!(assigned, dense, "every visible note has a sprite");
+}
+
+/// `maxVisibleNotes` of the chart: only the nearest notes are drawn, and the ones left out
+/// appear as those go away.
+#[test]
+fn max_visible_notes_draws_only_the_nearest_notes() {
+    let max = 20;
+    let mut params = PlayStateParams::default();
+    params.chart.max_visible_notes = Some(max);
+    let mut state = PlayState::new(params);
+    for i in 0..100 {
+        // Every other note is a hold: a note and its trail count once.
+        let hold_ms = if i % 2 == 0 { 50.0 } else { 0.0 };
+        state.add_dynamic_note(1000.0 + i as f64, i % 4, hold_ms, None, None);
+    }
+    state.player_strumline.update_notes(1.0 / 60.0, 900.0, 0.0);
+    let (warm_notes, warm_holds) = warm_pool_counts(&state.player_strumline);
+    assert_eq!((warm_notes, warm_holds), (max, max));
+
+    let mut world = World::new();
+    world.insert_resource(StrumlineSkins::uniform(test_skin_assets()));
+    world.insert_resource(state);
+    world
+        .run_system_once(
+            |mut commands: Commands, state: Res<PlayState>, skins: Res<StrumlineSkins>| {
+                spawn_strumline_and_pools(&mut commands, &state, &skins);
+            },
+        )
+        .expect("pool spawn system runs");
+    let drawn = |world: &mut World| {
+        for _ in 0..2 {
+            world
+                .run_system_once(sync_arrow_visuals)
+                .expect("arrow sync runs");
+        }
+        let mut q = world.query::<&NoteVisual>();
+        let mut idx: Vec<usize> = q
+            .iter(world)
+            .filter(|v| v.is_player)
+            .filter_map(|v| v.assigned_idx)
+            .collect();
+        idx.sort_unstable();
+        idx
+    };
+    assert_eq!(drawn(&mut world), (0..max).collect::<Vec<_>>());
+
+    for note in &mut world.resource_mut::<PlayState>().player_strumline.notes[0..5] {
+        note.killed = true;
+        note.hold_killed = true;
+    }
+    assert_eq!(drawn(&mut world), (5..max + 5).collect::<Vec<_>>());
+}
+
+/// The chart's limit replaces the engine's ceiling on the sprites made while loading, but only
+/// as many as the chart needs are made.
+#[test]
+fn max_visible_notes_sizes_the_warm_pool_by_what_the_chart_needs() {
+    let state_with = |max: Option<usize>, notes: usize| {
+        let mut params = PlayStateParams::default();
+        params.chart.max_visible_notes = max;
+        let mut state = PlayState::new(params);
+        for i in 0..notes {
+            state.add_dynamic_note(1000.0 + i as f64 * 0.5, i % 4, 0.0, None, None);
+        }
+        state
+    };
+    let warm = |max, notes| warm_pool_counts(&state_with(max, notes).player_strumline).0;
+    assert_eq!(warm(None, 1000), 512);
+    assert_eq!(warm(Some(4000), 1000), 1254);
+    assert_eq!(warm(Some(4000), 10), 17);
+    assert_eq!(warm(Some(1), 1000), 1);
+
+    assert_eq!(high_note_limit_warning(&state_with(None, 1000)), None);
+    let at_limit = Some(HIGH_MAX_VISIBLE_NOTES);
+    assert_eq!(high_note_limit_warning(&state_with(at_limit, 1000)), None);
+    let warning = high_note_limit_warning(&state_with(Some(4000), 1000)).expect("warns");
+    assert!(warning.contains("maxVisibleNotes is 4000"), "{warning}");
+    assert!(warning.contains("about 1000 notes"), "{warning}");
 }
 
 /// `set_noteskin` on one side rebuilds only that strumline's sprites, without leaving

@@ -1,4 +1,5 @@
 use std::f32::consts::FRAC_PI_2;
+use std::ops::Range;
 
 use bevy::prelude::*;
 
@@ -336,8 +337,7 @@ fn sync_note_pool(
 ) -> usize {
     scratch.free_entities.clear();
     scratch.assigned_indices.clear();
-    let start = strum.active_start_index;
-    let end = strum.next_note_index.min(strum.notes.len());
+    let Range { start, end } = strum.drawn_range();
     let vis_pos = strum.visual_song_position;
 
     for (entity, mut vis, mut sprite, mut transform, mut visibility) in notes.iter_mut() {

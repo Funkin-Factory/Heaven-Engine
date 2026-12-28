@@ -397,3 +397,31 @@ fn room_sounds_of_a_group_take_turns_and_the_rarest_plays_once() {
     assert_eq!(sounds.pick(0.0).as_deref(), Some("200_roar1.ogg"));
     assert_eq!(sounds.pick(0.9999).as_deref(), Some("200_roar2.ogg"));
 }
+
+#[test]
+fn applying_the_list_leaves_no_old_song_to_rate() {
+    use crate::ui::freeplay::{FreeplayModel, FreeplayViewMode};
+    use crate::ui::main_menu::{CapsuleLabel, FreeplaySongEntry, MainMenuState};
+
+    let mut menu = MainMenuState {
+        songs: vec![FreeplaySongEntry {
+            id: "song-of-a-mod-now-off".to_string(),
+            name: String::new(),
+            difficulties: Vec::new(),
+            variation: String::new(),
+            color: String::new(),
+            week_label: CapsuleLabel::default(),
+            charts: Vec::new(),
+            level_id: None,
+        }],
+        ..Default::default()
+    };
+    let mut freeplay = FreeplayModel::default();
+    freeplay.view_mode = FreeplayViewMode::Genesis;
+    freeplay.ratings_started = true;
+    forget_songs(&mut menu, Some(&mut freeplay));
+    // Freeplay rates the menu's songs as soon as there are any and it has not started yet.
+    assert!(menu.songs.is_empty());
+    assert!(!freeplay.ratings_started);
+    assert!(freeplay.view_mode == FreeplayViewMode::Genesis);
+}

@@ -26,7 +26,7 @@ use crate::utils::constants::{DEFAULT_DIFFICULTY, DEFAULT_VARIATION, KEY_COUNT};
 use super::notes::{NoteParams, SongNoteData};
 use super::types::SongChart;
 pub(crate) use metadata::resolve_preview_range;
-use metadata::{RawChartNote, RawNoteP, SongMetaFile, merge_metadata};
+use metadata::{RawChartNote, RawNoteP, SongMetaFile, effective_max_visible_notes, merge_metadata};
 
 pub use scripts::append_song_sidecar_scripts;
 
@@ -201,6 +201,9 @@ pub fn load_song_chart_in(
         .map(|(_, v)| v);
 
     let effective_variation = difficulty::resolve_variation(&diff_key, variation);
+    if let Some(Err(reason)) = effective_max_visible_notes(&meta, overlay) {
+        report_missing(mods.to_asset_server_path(&meta_path), reason);
+    }
     let mut chart = merge_metadata(song_id, &diff_key, &effective_variation, &meta, overlay);
     chart.events = crate::play::camera::events::load_song_events(&events_path, &diff_key);
     chart.player_notes = notes.player_notes;

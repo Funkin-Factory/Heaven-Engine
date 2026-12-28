@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use bevy::prelude::*;
 
 use super::render_sync::PoolSyncScratch;
@@ -31,8 +33,7 @@ pub(super) fn sync_sustain_body_pool(
 ) -> usize {
     scratch.free_entities.clear();
     scratch.assigned_indices.clear();
-    let start = strum.active_start_index;
-    let end = strum.next_note_index.min(strum.notes.len());
+    let Range { start, end } = strum.drawn_range();
     let vis_pos = strum.visual_song_position;
 
     for (entity, mut vis, mut sprite, mut transform, mut visibility) in bodies.iter_mut() {
@@ -188,8 +189,7 @@ pub(super) fn sync_sustain_end_pool(
 ) -> usize {
     scratch.free_entities.clear();
     scratch.assigned_indices.clear();
-    let start = strum.active_start_index;
-    let end = strum.next_note_index.min(strum.notes.len());
+    let Range { start, end } = strum.drawn_range();
     let vis_pos = strum.visual_song_position;
 
     for (entity, mut vis, mut sprite, mut transform, mut visibility) in ends.iter_mut() {

@@ -258,6 +258,9 @@ pub struct SongChart {
     pub variation: String,
     pub bpm: f64,
     pub scroll_speed: f64,
+    /// `maxVisibleNotes` in `meta.json`: most notes drawn at once on each strumline.
+    /// `None` (absent or invalid): no limit.
+    pub max_visible_notes: Option<usize>,
     pub lanes: usize,
     pub stage_id: String,
     pub characters: CharactersMeta,
@@ -294,6 +297,7 @@ impl Default for SongChart {
             variation: DEFAULT_VARIATION.to_string(),
             bpm: 100.0,
             scroll_speed: 1.0,
+            max_visible_notes: None,
             lanes: 4,
             stage_id: "mainStage".to_string(),
             characters: CharactersMeta::default(),

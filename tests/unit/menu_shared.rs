@@ -110,3 +110,44 @@ fn compute_letterbox_viewport_preserves_16_by_9_aspect_ratio() {
     );
     assert_eq!(compute_letterbox_viewport(0, 0), (UVec2::ZERO, UVec2::ONE));
 }
+
+#[test]
+fn back_on_the_title_quits_only_once_the_screen_is_not_fading() {
+    use crate::input::Controls;
+    use crate::ui::title::{TitleState, tick_title_system};
+    use bevy::app::AppExit;
+    use bevy::prelude::*;
+
+    let quits = |shared: MenuSharedState| {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<TextureAtlasLayout>()
+            .init_resource::<crate::utils::alphabet::AlphabetFontCache>()
+            .init_resource::<Controls>()
+            .insert_resource(crate::mods::ModRegistry::default())
+            .insert_resource(AppScene {
+                current: ActiveScene::Title,
+                ..AppScene::default()
+            })
+            .insert_resource(shared)
+            .insert_resource(TitleState {
+                active: true,
+                started_intro: true,
+                ..TitleState::default()
+            })
+            .add_systems(Update, tick_title_system);
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::Escape);
+        app.insert_resource(keys);
+        app.update();
+        !app.world().resource::<Messages<AppExit>>().is_empty()
+    };
+
+    assert!(quits(MenuSharedState::default()));
+    let mut fading_out = MenuSharedState::default();
+    fading_out.transition_to(ActiveScene::Title, 0.1);
+    assert!(!quits(fading_out));
+    let mut fading_in = MenuSharedState::default();
+    fading_in.pending_fade_in_black = true;
+    assert!(!quits(fading_in));
+}

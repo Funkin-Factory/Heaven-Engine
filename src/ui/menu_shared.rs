@@ -374,6 +374,11 @@ impl MenuSharedState {
         self.fade_out_timer_s = self.fade_out_dur_s;
     }
 
+    /// True while the screen fades out to another scene or back in from it.
+    pub(crate) fn scene_changing(&self) -> bool {
+        self.pending_scene.is_some() || self.pending_fade_in_black
+    }
+
     /// Schedules a deferred heap trim after Bevy completes queued despawns and unused-asset drops.
     pub fn request_heap_trim(&mut self) {
         self.pending_heap_trim_frames = self.pending_heap_trim_frames.max(3);

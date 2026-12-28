@@ -131,6 +131,7 @@ pub(super) struct ScriptTickParams<'w, 's> {
     pub(super) images: ResMut<'w, Assets<Image>>,
     pub(super) layouts: ResMut<'w, Assets<TextureAtlasLayout>>,
     pub(super) mods: Res<'w, ModRegistry>,
+    pub(super) hot_reload: Option<Res<'w, super::hot_reload::HotReloadConfig>>,
     pub(super) mod_store: ResMut<'w, ModStore>,
     pub(super) script_host: ResMut<'w, ScriptHost>,
     pub(super) pending_ecs: ResMut<'w, PendingEcsScriptCommands>,

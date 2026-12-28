@@ -213,13 +213,22 @@ fn current_encoding() -> TextureEncoding {
     encoding_for(requested, bc)
 }
 
-/// Registers [`sync_texture_quality`].
+/// Registers [`sync_texture_quality`] and [`keep_asset_server`].
 pub struct TextureQualityPlugin;
 
 impl Plugin for TextureQualityPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreStartup, sync_texture_quality)
+        app.add_systems(PreStartup, (sync_texture_quality, keep_asset_server))
             .add_systems(First, sync_texture_quality);
+    }
+}
+
+/// Keeps the asset server until the process ends. `AssetServer::add_async` (see `load_processed`)
+/// panics when its task finishes after the server is gone, so quitting while textures load
+/// printed a panic, and showed the crash dialog in release builds.
+fn keep_asset_server(server: Option<Res<AssetServer>>) {
+    if let Some(server) = server {
+        std::mem::forget(server.clone());
     }
 }
 

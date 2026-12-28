@@ -116,6 +116,14 @@ pub fn report_missing(path: impl Into<String>, reason: impl Into<String>) {
     push_pending(path, owner, reason);
 }
 
+/// Shows a warning about a file that loaded, but holds something its author should look at.
+pub fn report_file_warning(path: impl Into<String>, warning: impl Into<String>) {
+    let (path, warning) = (path.into(), warning.into());
+    warn!("{path}: {warning}");
+    let owner = asset_owner(&path);
+    push_pending(path, owner, warning);
+}
+
 /// Reports a game path (`images/foo.png`) that neither the base game nor any mod provides.
 pub fn report_unresolved(rel_path: impl Into<String>, reason: impl Into<String>) {
     let (path, reason) = (rel_path.into(), reason.into());

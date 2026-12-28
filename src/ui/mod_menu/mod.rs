@@ -630,9 +630,27 @@ impl Screen {
     }
 }
 
+/// Drops the songs of the old list of mods. Both go together: the main menu is still active while
+/// it fades out, and Freeplay would rate the old songs again, some of which are no longer there,
+/// and never the new ones.
+pub(crate) fn forget_songs(menu: &mut MainMenuState, freeplay: Option<&mut FreeplayModel>) {
+    menu.songs.clear();
+    if let Some(freeplay) = freeplay {
+        let view_mode = freeplay.view_mode;
+        *freeplay = FreeplayModel::default();
+        freeplay.view_mode = view_mode;
+    }
+}
+
 impl Stale<'_> {
     /// Applies the list and forgets what the old one left behind.
-    fn apply(&mut self, lists: &ModLists, io: &mut MenuIo, shared: &mut MenuSharedState) {
+    fn apply(
+        &mut self,
+        lists: &ModLists,
+        io: &mut MenuIo,
+        shared: &mut MenuSharedState,
+        menu: &mut MainMenuState,
+    ) {
         let result = io
             .mods
             .set_mod_list(lists.enabled_ids(), lists.disabled_ids());
@@ -656,11 +674,7 @@ impl Stale<'_> {
             **look = MenuScriptLook::default();
             look.generation = generation;
         }
-        if let Some(freeplay) = &mut self.freeplay {
-            let view_mode = freeplay.view_mode;
-            **freeplay = FreeplayModel::default();
-            freeplay.view_mode = view_mode;
-        }
+        forget_songs(menu, self.freeplay.as_deref_mut());
         shared.clear_menu_sfx_cache();
     }
 }
@@ -761,7 +775,7 @@ fn tick_mod_menu_system(
         );
         if over {
             screen.phase = Phase::Applied;
-            stale.apply(&screen.lists, &mut io, &mut shared);
+            stale.apply(&screen.lists, &mut io, &mut shared, &mut menu);
             shared.transition_to(ActiveScene::Title, 0.1);
         }
     }

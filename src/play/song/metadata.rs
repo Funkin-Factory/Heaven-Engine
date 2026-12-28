@@ -27,6 +27,9 @@ pub(super) struct SongMetaFile {
 pub(super) struct SongMetaLayer {
     pub(super) stage: Option<String>,
     pub(super) scroll_speed: Option<f64>,
+    /// Most notes drawn at once on each strumline (Heaven extension; see [`max_visible_notes`]).
+    /// Kept as raw JSON so a wrong value is reported instead of failing the whole file.
+    pub(super) max_visible_notes: Option<serde_json::Value>,
     pub(super) lanes: Option<usize>,
     pub(super) characters: Option<CharactersMetaRaw>,
     pub(super) credits: Option<Vec<String>>,
@@ -234,6 +237,28 @@ impl<'de> Deserialize<'de> for RawNoteP {
     }
 }
 
+/// `maxVisibleNotes`: a whole number of 1 or more, or the reason it is not one.
+pub(crate) fn max_visible_notes(value: &serde_json::Value) -> Result<usize, String> {
+    value
+        .as_u64()
+        .filter(|&max| max > 0)
+        .and_then(|max| usize::try_from(max).ok())
+        .ok_or_else(|| {
+            format!("maxVisibleNotes must be a whole number, 1 or more, got {value} (ignored)")
+        })
+}
+
+/// The `maxVisibleNotes` that applies to a difficulty: its own, or the `base` one.
+pub(super) fn effective_max_visible_notes(
+    meta: &SongMetaFile,
+    overlay: Option<&SongMetaLayer>,
+) -> Option<Result<usize, String>> {
+    overlay
+        .and_then(|o| o.max_visible_notes.as_ref())
+        .or(meta.base.max_visible_notes.as_ref())
+        .map(max_visible_notes)
+}
+
 pub(super) fn merge_metadata(
     song_id: &str,
     difficulty: &str,
@@ -255,6 +280,7 @@ pub(super) fn merge_metadata(
             .clone()
             .unwrap_or_else(|| "mainStage".to_string()),
         scroll_speed: base.scroll_speed.unwrap_or(1.0),
+        max_visible_notes: effective_max_visible_notes(meta, overlay).and_then(Result::ok),
         lanes: base.lanes.unwrap_or(4),
         credits: base.credits.clone().unwrap_or_default(),
         album: base

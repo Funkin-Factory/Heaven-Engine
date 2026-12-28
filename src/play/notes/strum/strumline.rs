@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::sync::Arc;
 
 use bevy::prelude::KeyCode;
@@ -116,6 +117,8 @@ pub struct Strumline {
     pub hit_window_ms: f64,
     pub use_custom_render_distance: bool,
     pub custom_render_distance_ms: f64,
+    /// Most notes drawn at once (the chart's `maxVisibleNotes`); `None`: no limit.
+    pub max_visible_notes: Option<usize>,
     pub note_style: NoteStyle,
     pub notes: Vec<NoteSprite>,
     pub active_start_index: usize,
@@ -154,6 +157,7 @@ impl Strumline {
             hit_window_ms: HIT_WINDOW_MS,
             use_custom_render_distance: false,
             custom_render_distance_ms: 0.0,
+            max_visible_notes: None,
             note_style,
             notes: Vec::new(),
             active_start_index: 0,
@@ -177,6 +181,24 @@ impl Strumline {
             pending_incoming_notes: Vec::new(),
             vwoosh_tweens: Vec::new(),
         }
+    }
+
+    /// Indices of the notes to draw: the active ones, cut so that at most `max_visible_notes`
+    /// of them still have something to show. The ones left out are the furthest from the
+    /// receptors; they are drawn as nearer notes go away, and are judged as usual meanwhile.
+    pub fn drawn_range(&self) -> Range<usize> {
+        let end = self.next_note_index.min(self.notes.len());
+        let start = self.active_start_index.min(end);
+        let Some(max) = self.max_visible_notes.filter(|&max| end - start > max) else {
+            return start..end;
+        };
+        let last_drawn = self.notes[start..end]
+            .iter()
+            .enumerate()
+            .filter(|(_, note)| note.is_head_alive() || note.is_hold_alive())
+            .nth(max.saturating_sub(1))
+            .map(|(offset, _)| start + offset);
+        start..last_drawn.map_or(end, |idx| idx + 1)
     }
 
     pub fn render_distance_ms(&self) -> f64 {

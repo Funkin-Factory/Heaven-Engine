@@ -10,15 +10,63 @@ use super::visuals::{
 use crate::play::camera::hud::hud_render_layer;
 use crate::play::notes::strum::Strumline;
 
-/// Most note-head sprites spawned up front per strumline.
+/// Most note-head sprites spawned up front per strumline, unless the chart sets
+/// `maxVisibleNotes`.
 const MAX_WARM_NOTE_VISUALS: usize = 512;
-/// Most sustain body + end pairs spawned up front per strumline.
+/// Most sustain body + end pairs spawned up front per strumline, with the same exception.
 const MAX_WARM_HOLD_VISUALS: usize = 256;
+/// A `maxVisibleNotes` above this is worth a warning (see [`high_note_limit_warning`]). Heavy
+/// playable charts show some 25 notes per strumline. Measured on a Ryzen 7 5700X with a GTX
+/// 1050 Ti (dev build, uncapped): 379 FPS with 100 per strumline, 218 with 500, 155 with 1000,
+/// 92 with 2000 and 53 with 4000.
+pub const HIGH_MAX_VISIBLE_NOTES: usize = 500;
+
+/// Warning for a chart whose `maxVisibleNotes` is very high, with what its densest part needs.
+pub fn high_note_limit_warning(state: &PlayState) -> Option<String> {
+    let max = state
+        .chart
+        .max_visible_notes
+        .filter(|&max| max > HIGH_MAX_VISIBLE_NOTES)?;
+    let peak = [&state.player_strumline, &state.opponent_strumline]
+        .map(|strum| peak_visible_counts(strum).0)
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+    Some(format!(
+        "warning: maxVisibleNotes is {max} per strumline, which is very high (above \
+         {HIGH_MAX_VISIBLE_NOTES}). Every note on screen lowers the frame rate, most of all on slow \
+         computers. The densest part of this chart ({}) has about {peak} notes on one strumline; \
+         a lower limit draws only the nearest ones.",
+        state.chart.difficulty
+    ))
+}
 
 /// Initial pool sizes (note heads, hold pairs) for one strumline, from the densest window of
-/// its chart. Pools still grow at runtime when a frame needs more sprites (see
-/// `render_sync::sync_arrow_visuals`); the upper clamp only bounds what is spawned up front.
+/// its chart. The chart's `maxVisibleNotes` is the most that can be needed; without it, the
+/// upper clamp only bounds what is spawned up front and pools still grow at runtime when a
+/// frame needs more sprites (see `render_sync::sync_arrow_visuals`).
 pub fn warm_pool_counts(strum: &Strumline) -> (usize, usize) {
+    let (peak_notes, peak_holds) = peak_visible_counts(strum);
+    let (max_notes, max_holds) = strum
+        .max_visible_notes
+        .map_or((MAX_WARM_NOTE_VISUALS, MAX_WARM_HOLD_VISUALS), |max| {
+            (max, max)
+        });
+    let note_cap = ((peak_notes as f64 * 1.25).ceil() as usize + 4)
+        .max(16)
+        .min(max_notes);
+    let hold_cap = if peak_holds > 0 {
+        ((peak_holds as f64 * 1.25).ceil() as usize + 2)
+            .max(8)
+            .min(max_holds)
+    } else {
+        0
+    };
+    (note_cap, hold_cap)
+}
+
+/// Most notes and holds in view at once on one strumline, at its current scroll speed.
+fn peak_visible_counts(strum: &Strumline) -> (usize, usize) {
     let window = strum.render_distance_ms() + HIT_WINDOW_MS;
     let mut note_start = 0usize;
     let mut live_notes = 0usize;
@@ -43,14 +91,7 @@ pub fn warm_pool_counts(strum: &Strumline) -> (usize, usize) {
         }
     }
 
-    let note_cap =
-        ((peak_notes as f64 * 1.25).ceil() as usize + 4).clamp(16, MAX_WARM_NOTE_VISUALS);
-    let hold_cap = if peak_holds > 0 {
-        ((peak_holds as f64 * 1.25).ceil() as usize + 2).clamp(8, MAX_WARM_HOLD_VISUALS)
-    } else {
-        0
-    };
-    (note_cap, hold_cap)
+    (peak_notes, peak_holds)
 }
 
 pub fn spawn_strumline_and_pools(

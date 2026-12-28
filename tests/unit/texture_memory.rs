@@ -754,3 +754,34 @@ fn halo_softening_recolours_faint_texels_next_to_opaque_ones() {
     assert_eq!(row[8..], before[8..], "opaque texels are kept");
     assert!(!soften_halo_edges(&mut row, 3, 1));
 }
+
+#[test]
+fn a_texture_that_finishes_after_quitting_still_has_a_server() {
+    use crate::core::render::texture_quality::TextureQualityPlugin;
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+
+    #[derive(Asset, TypePath)]
+    struct Marked {
+        _mark: Arc<()>,
+    }
+
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), TextureQualityPlugin))
+        .init_asset::<Marked>();
+    app.update();
+
+    let mark = Arc::new(());
+    let (finish, wait) = mpsc::channel::<()>();
+    let in_task = Arc::clone(&mark);
+    let handle = app.world().resource::<AssetServer>().add_async(async move {
+        let _ = wait.recv();
+        Ok::<Marked, std::io::Error>(Marked { _mark: in_task })
+    });
+    drop(handle);
+    drop(app);
+    finish.send(()).expect("the task is waiting");
+    // Without a server the send fails, the task panics and the asset is dropped with it.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(Arc::strong_count(&mark), 2);
+}

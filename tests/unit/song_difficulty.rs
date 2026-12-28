@@ -238,3 +238,34 @@ fn erect_and_pico_difficulties_load_their_variation_and_scripts() {
         );
     }
 }
+
+/// `maxVisibleNotes` in `meta.json`: a difficulty's value wins over the `base` one, and a wrong
+/// value is ignored without failing the chart.
+#[test]
+fn max_visible_notes_is_read_per_difficulty() {
+    let dir = std::env::temp_dir().join(format!("heaven-max-visible-{}", std::process::id()));
+    let chart = dir.join("assets/gameplay/songs/demo/chart");
+    fs::create_dir_all(&chart).expect("temp chart folder");
+    fs::write(
+        chart.join("meta.json"),
+        r#"{"songName":"Demo","base":{"maxVisibleNotes":300},"difficulties":{
+            "easy":{},"normal":{"maxVisibleNotes":900},
+            "hard":{"maxVisibleNotes":0},"erect":{"maxVisibleNotes":"lots"}}}"#,
+    )
+    .expect("meta.json");
+    let notes = r#"[{"t":0,"d":0,"p":"pl"}]"#;
+    fs::write(
+        chart.join("notes.json"),
+        format!(r#"{{"easy":{notes},"normal":{notes},"hard":{notes},"erect":{notes}}}"#),
+    )
+    .expect("notes.json");
+    let mods = ModRegistry::discover(dir.join("assets"), dir.join("mods"));
+    let max = |diff: &str| {
+        load_song_chart_in(&mods, "demo", diff, "default")
+            .expect("chart loads")
+            .max_visible_notes
+    };
+    let read = ["easy", "normal", "hard", "erect"].map(max);
+    fs::remove_dir_all(&dir).ok();
+    assert_eq!(read, [Some(300), Some(900), None, None]);
+}

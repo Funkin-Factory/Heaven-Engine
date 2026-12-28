@@ -147,6 +147,9 @@ pub(super) fn reload_chart_domain(res: &mut HotReloadRes) -> ChartReloadDelta {
             .conductor
             .map_time_changes(vec![SongTimeChange::new(0.0, new_chart.bpm)]);
     }
+    let max_visible_notes = new_chart.max_visible_notes;
+    res.state.player_strumline.max_visible_notes = max_visible_notes;
+    res.state.opponent_strumline.max_visible_notes = max_visible_notes;
     res.state.song_events = new_chart.events.clone();
     res.state.chart = new_chart;
     info!("[HMR] Reloaded chart '{song_id}'");

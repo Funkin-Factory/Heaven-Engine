@@ -350,6 +350,8 @@ impl PlayState {
         player_strumline.is_downscroll = params.downscroll;
         let mut opponent_strumline = Strumline::new(false, scroll_speed, params.note_style);
         opponent_strumline.is_downscroll = params.downscroll;
+        player_strumline.max_visible_notes = params.chart.max_visible_notes;
+        opponent_strumline.max_visible_notes = params.chart.max_visible_notes;
         player_strumline.middlescroll = params.middlescroll;
         opponent_strumline.middlescroll = params.middlescroll;
         let mut state = Self {

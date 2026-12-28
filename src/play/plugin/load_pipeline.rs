@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use bevy::prelude::*;
 
+use crate::core::missing_assets::report_file_warning;
 use crate::ui::{LoadingScreenConfig, LoadingScreenState};
 use crate::utils::constants::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use crate::utils::mem_report::{LastLoadTiming, LoadTimeline, format_load_timing};
@@ -15,6 +16,7 @@ use super::super::hud::countdown::load_countdown_assets;
 use super::super::hud::healthbar::spawn_health_bar;
 use super::super::hud::popups::{load_popup_assets, spawn_popup_pool};
 use super::super::notes::effects::spawn_effect_pools;
+use super::super::notes::render::visual_pools::high_note_limit_warning;
 use super::super::notes::render::{
     StrumlineSkins, load_noteskin_assets, spawn_strumline_and_pools,
 };
@@ -22,6 +24,7 @@ use super::super::notes::skin::NoteStyle;
 use super::super::playlist::PlayStatePlaylist;
 use super::super::preload::PlayPreloadTracker;
 use super::super::scene::PlayState;
+use super::super::song::resolve_chart_file;
 use super::super::stage::schema::{StageCharacterSlot, StagePropData};
 use super::super::stage::{StageResource, begin_stage_load, resolve_stage_prop, spawn_stage_props};
 use super::hud_audio::prewarm_sfx_handles;
@@ -405,6 +408,9 @@ fn load_hud_and_noteskin_step(
                 tr.register_noteskin(&skins.player);
                 tr.register_noteskin(&skins.opponent);
             }
+            if let Some(warning) = high_note_limit_warning(state) {
+                warn_chart_author(scripts, &state.chart.song_id, warning);
+            }
             spawn_strumline_and_pools(commands, state, &skins);
             spawn_effect_pools(commands, &skins);
             commands.insert_resource(skins);
@@ -412,6 +418,20 @@ fn load_hud_and_noteskin_step(
         Err(err) => {
             state.status_message = format!("Noteskin error: {err}");
         }
+    }
+}
+
+/// Logs a warning about a song's `meta.json`. With hot reload on, which is how charts and mods
+/// are made, it is also shown in the error panel; players only get the log line.
+fn warn_chart_author(scripts: &ScriptTickParams, song_id: &str, warning: String) {
+    let path = resolve_chart_file(&scripts.mods, song_id, "meta.json").map_or_else(
+        || song_id.to_string(),
+        |p| scripts.mods.to_asset_server_path(&p),
+    );
+    if scripts.hot_reload.as_deref().is_some_and(|c| c.enabled) {
+        report_file_warning(path, warning);
+    } else {
+        warn!("{path}: {warning}");
     }
 }
 

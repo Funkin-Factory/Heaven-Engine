@@ -633,8 +633,9 @@ pub fn tick_title_system(
         return;
     }
 
-    // Exit on Back
-    if !crate::ui::script_errors::backspace_swallowed(error_overlay.as_deref())
+    // Exit on Back, but not on a press meant for the screen that is still fading out.
+    if !shared.scene_changing()
+        && !crate::ui::script_errors::backspace_swallowed(error_overlay.as_deref())
         && controls.just_pressed(&keys, Action::Back)
     {
         exit.write(AppExit::Success);

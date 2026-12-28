@@ -9,6 +9,7 @@ History before this file exists only in `git log`.
 
 ### Added
 
+- Charts can limit the notes on screen: `maxVisibleNotes` in `chart/meta.json`, under `base` or a difficulty, is the most notes drawn at once on each strumline (a Heaven field, V-Slice has none). The nearest notes are drawn and the rest appear as those go away; judging and score do not change. It also replaces the ceiling of 512 notes and 256 holds prepared while loading, so very dense charts need not create sprites mid-song. A value above 500 logs a warning, also shown in the error panel when hot reload is on, with how many notes the chart really needs; an invalid one is reported and ignored. Without the field nothing changes.
 - Mod menu (V-Slice's `ModMenuState` from `preview/public-playtest`), opened from the QuickPanel or Options > Mods: turns mods on and off with the mods they need, orders them with `Ctrl` + up/down, and applies the list by electrocuting the characters in the chairs, which each mod can replace (`ui/mods/characters/mod-bf` and `mod-gf`). See `docs/MOD-MENU.md`. Not included: drag and drop, zip files, one-click downloads, mouse.
 - `mods.json` in the user data folder holds which mods are enabled and their order; it is written by the mod menu and replaces `enabled` and `priority` of the `mod.toml` of the mods it lists. Without the file nothing changes.
 - Menu scripts: `menu_state()` and `on_state_change_end` report `"mods"` in the mod menu, and the editor bridge's `open_menu` accepts it.
@@ -613,6 +614,9 @@ History before this file exists only in `git log`.
 
 ### Fixed
 
+- Mod menu: turning off a mod with songs no longer reports its `chart/notes.json` as missing. While the menu faded out, Freeplay rated the songs of the old list again; for the same reason, the songs of a mod just turned on had no rating until the game was restarted.
+- Title screen: `Back` no longer quits the game while the screen fades from or to another one, e.g. right after applying the list of the mod menu.
+- Quitting while textures are still loading no longer panics (`SendError` in `bevy_asset`), which showed the crash dialog in release builds.
 - Windows: the game crashed at startup, when creating its window (`OleInitialize failed! Result was: RPC_E_CHANGED_MODE`). miniaudio initialises COM as multithreaded on the thread that opens the audio device, which was the main one, where winit needs it single-threaded. The device now has its own thread that opens, reopens and closes it.
 - Characters and stage props made of Animate atlases are placed by the box flixel-animate measures (`flixel_layers_bounds`, until now only used by the results screen) instead of a tight outline of the drawn pixels. The two differ when an atlas has rotated symbols, which moved its clips against those of the character's other atlases: QT: Rewired's Pico jumped 13 px up in Blissful's opening scene.
 - A character animation whose frame label is not in its atlas takes it from the character's other atlases, as flixel-animate searches every atlas merged into the sprite, before being left out. QT: Rewired's Pico froze on one frame instead of dancing in Blissful.
