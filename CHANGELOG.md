@@ -619,6 +619,7 @@ History before this file exists only in `git log`.
 
 ### Fixed
 
+- CI: `Build Heaven Engine` failed before compiling because its partial checkout left out `vendor/`, which `[patch.crates-io]` needs since `bevy_sprite_render` is vendored.
 - Options: the value in the sidebar preview was drawn over the category name. Its text box had a fixed height, and Bevy centres the box instead of the text.
 - `--gl`, `--opengl`, `--dx11` and `--renderer:gl`/`dx11` closed the game with "Unable to find a GPU". They now print a warning and use the automatic renderer, and are no longer listed in the help: Bevy is built without OpenGL, and wgpu's OpenGL backend lacks the texture view formats the engine's sRGB compositing needs.
 - Windows: `--dx12` drew sprites at the position of other sprites. Bevy 0.20.1's sprite shader triggers a wgpu 30 bug on DirectX 12 (gfx-rs/wgpu#4564); `vendor/bevy_sprite_render` is the published 0.20.1 crate (MIT OR Apache-2.0) with Bevy's fix (bevyengine/bevy#26657), used through `[patch.crates-io]` until a Bevy release includes it. It replaces the crates.io copy, so it adds no build cost.

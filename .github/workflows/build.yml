@@ -50,6 +50,7 @@ jobs:
           sparse-checkout: |
             src
             crates
+            vendor
             .cargo
             .github
 
