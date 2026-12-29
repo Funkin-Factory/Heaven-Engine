@@ -89,3 +89,21 @@ fn parses_skip_cutscenes_flag() {
     assert!(LaunchFlags::parse(["--no-cutscenes"]).skip_cutscenes);
     assert!(!LaunchFlags::parse(["--skip-cutscenes:false"]).skip_cutscenes);
 }
+
+#[test]
+fn renderer_flags_pick_a_backend_and_opengl_falls_back_to_auto() {
+    let backend = |arg: &str| LaunchFlags::parse([arg]).render_backend;
+    assert_eq!(backend("--botplay"), None);
+    assert_eq!(backend("--vulkan"), Some(RenderBackend::Vulkan));
+    assert_eq!(backend("--dx12"), Some(RenderBackend::Dx12));
+    assert_eq!(backend("--renderer:dx12"), Some(RenderBackend::Dx12));
+    for arg in [
+        "--gl",
+        "--opengl",
+        "--dx11",
+        "--renderer:gl",
+        "--renderer:dx11",
+    ] {
+        assert_eq!(backend(arg), Some(RenderBackend::Auto), "{arg}");
+    }
+}

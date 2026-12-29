@@ -202,9 +202,9 @@ fn format_mib_or_gib(bytes: u64) -> String {
     }
 }
 
-/// `RAM` is the resident set (Linux `VmRSS`, Windows working set). `PRIV` is the process' own
-/// memory (Linux `RssAnon`, Windows `PrivateUsage`), which excludes the mapped executable and
-/// driver libraries and is closer to what other engines' overlays and Task Manager report.
+/// `RAM` is the resident set (Linux `VmRSS`, Windows working set). `PRIV` is the resident memory
+/// that belongs to the process alone (Linux `RssAnon`, Windows private working set), which
+/// excludes the mapped executable and driver libraries and is what Task Manager shows.
 fn format_ram(memory: Option<ProcessMemory>) -> String {
     let Some(memory) = memory else {
         return "RAM: --".to_string();

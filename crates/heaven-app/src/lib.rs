@@ -30,7 +30,6 @@ pub enum RenderBackend {
     Auto,
     Vulkan,
     Dx12,
-    Gl,
     Metal,
 }
 
@@ -134,7 +133,12 @@ pub fn resolve_mods_dir() -> PathBuf {
 /// Environment override for the wgpu allocator strategy: `performance` or `memory`.
 pub const WGPU_MEMORY_HINTS_ENV: &str = "HEAVEN_WGPU_MEMORY_HINTS";
 
-/// Default wgpu allocator strategy. See [`parse_memory_hints`].
+/// Default wgpu allocator strategy. See [`parse_memory_hints`]. On Windows the smaller blocks were
+/// measured to save memory with no change in frame times or song loading
+/// (`docs/PERFORMANCE-PLAN.md`); other systems keep the larger ones.
+#[cfg(windows)]
+const DEFAULT_MEMORY_HINTS: MemoryHints = MemoryHints::MemoryUsage;
+#[cfg(not(windows))]
 const DEFAULT_MEMORY_HINTS: MemoryHints = MemoryHints::Performance;
 
 /// Parses an [`WGPU_MEMORY_HINTS_ENV`] value.
@@ -205,7 +209,6 @@ pub fn build_app(config: WindowConfig) -> App {
         RenderBackend::Auto => {}
         RenderBackend::Vulkan => wgpu_settings.backends = Some(Backends::VULKAN),
         RenderBackend::Dx12 => wgpu_settings.backends = Some(Backends::DX12),
-        RenderBackend::Gl => wgpu_settings.backends = Some(Backends::GL),
         RenderBackend::Metal => wgpu_settings.backends = Some(Backends::METAL),
     }
 
@@ -274,6 +277,14 @@ fn spawn_main_camera(mut commands: Commands) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_memory_hints_save_memory_only_on_windows() {
+        assert_eq!(
+            matches!(DEFAULT_MEMORY_HINTS, MemoryHints::MemoryUsage),
+            cfg!(windows)
+        );
+    }
 
     #[test]
     fn parses_memory_hint_values() {

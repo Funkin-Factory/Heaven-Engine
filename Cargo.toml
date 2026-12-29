@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/heaven-app",
 ]
+# Patched copies of published crates (see vendor/README.md and `[patch.crates-io]`).
+exclude = ["vendor"]
 
 [package]
 name = "heaven"
@@ -56,6 +58,9 @@ rustfft = "6.4.1"
 # wgpu: `glsl-in` (adds the small pp-rs preprocessor) and `wgsl-out` convert OpenFL/Flixel GLSL
 # mod shaders to WGSL. Same version as Bevy's so only its features change.
 naga = { version = "=30.0.2", features = ["glsl-in", "wgsl-out"] }
+# GPU timestamp queries (`core::frame_timer`): Bevy does not re-export their types. Same version as
+# Bevy's, with no features of its own.
+wgpu = { version = "=30.0.2", default-features = false }
 # Pure-Rust WebAssembly interpreter (MIT OR Apache-2.0, no C) for `.wasm` audio effects run on
 # the audio thread with fuel and memory limits (`core::audio::fx::wasm`).
 wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate", "stable", "auto-dispatch"] }
@@ -92,3 +97,8 @@ strip = true
 inherits = "release"
 lto = "thin"
 codegen-units = 16
+
+# Bevy 0.20.1's sprite shader draws sprites at the wrong positions on DirectX 12. Remove this and
+# vendor/bevy_sprite_render when Bevy is updated (see vendor/README.md).
+[patch.crates-io]
+bevy_sprite_render = { path = "vendor/bevy_sprite_render" }

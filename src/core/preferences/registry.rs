@@ -11,8 +11,8 @@ use bevy::prelude::Resource;
 use serde_json::{Value, json};
 
 use super::{
-    DebugDisplayPref, HapticsMode, PreferencesData, ScoreHudMode, TextureQuality, VSyncMode,
-    canonical_freeplay_menu, coerce_bool, coerce_f64, coerce_i64, coerce_str,
+    DebugDisplayPref, HapticsMode, PreferencesData, RendererPref, ScoreHudMode, TextureQuality,
+    VSyncMode, canonical_freeplay_menu, coerce_bool, coerce_f64, coerce_i64, coerce_str,
     default_note_keybind_strings,
 };
 
@@ -154,6 +154,8 @@ pub enum SettingVisibility {
     /// Shown on desktop or on mobile desktop-mode environments (mouse + keyboard connected,
     /// e.g. Samsung DeX / ChromeOS).
     WindowedCapable,
+    /// Shown only on Windows.
+    WindowsOnly,
     /// Shown when the device itself supports vibration (mobile) or a gamepad is connected.
     RequiresHaptics,
     /// Shown when a mouse/pointer is present (desktop, or mobile once mouse input is detected).
@@ -167,6 +169,7 @@ impl SettingVisibility {
         match self {
             Self::Always => true,
             Self::DesktopOnly => matches!(caps.platform, PlatformClass::Desktop),
+            Self::WindowsOnly => cfg!(windows) && matches!(caps.platform, PlatformClass::Desktop),
             Self::WindowedCapable => {
                 matches!(caps.platform, PlatformClass::Desktop)
                     || (caps.has_mouse && caps.has_keyboard)
@@ -398,6 +401,31 @@ impl SettingDef {
             }
             SettingKind::Keybinds { .. } => None,
         }
+    }
+}
+
+/// Values the restart-only settings had when the game started.
+#[derive(Resource, Debug, Clone)]
+pub struct RestartBaseline(Vec<(&'static SettingDef, Value)>);
+
+impl RestartBaseline {
+    pub fn new(data: &PreferencesData) -> Self {
+        Self(
+            SETTINGS
+                .iter()
+                .filter(|def| def.apply == SettingApply::Restart)
+                .map(|def| (def, def.get(data)))
+                .collect(),
+        )
+    }
+
+    /// Labels of the settings that need a restart to take effect.
+    pub fn pending(&self, data: &PreferencesData) -> Vec<&'static str> {
+        self.0
+            .iter()
+            .filter(|(def, value)| def.get(data) != *value)
+            .map(|(def, _)| def.label)
+            .collect()
     }
 }
 
@@ -705,16 +733,37 @@ const SETTINGS: &[SettingDef] = &[
         set: |p, v| set_bool(v, "autoFullscreen", &mut p.auto_fullscreen),
     },
     SettingDef {
+        key: "renderer",
+        aliases: &["graphicsapi"],
+        category: SettingCategory::DisplayGraphics,
+        label: "Renderer",
+        description: "Graphics API. Auto uses Vulkan when available.",
+        kind: SettingKind::Choice {
+            options: &[choice("Auto", "Auto"), choice("DirectX12", "DirectX 12")],
+        },
+        apply: SettingApply::Restart,
+        visibility: SettingVisibility::WindowsOnly,
+        get: |p| json!(p.renderer.as_str()),
+        set: |p, v| {
+            let raw = coerce_str(v, "renderer")?;
+            let r = RendererPref::parse(&raw)
+                .ok_or_else(|| format!("invalid renderer '{raw}' (expected Auto, DirectX12)"))?;
+            p.renderer = r;
+            Ok(json!(r.as_str()))
+        },
+    },
+    SettingDef {
         key: "vsyncMode",
         aliases: &["vsync"],
         category: SettingCategory::DisplayGraphics,
         label: "VSync",
-        description: "Match framerate with your monitor refresh rate (Off / On / Adaptive).",
+        description: "Match framerate with your monitor refresh rate. VRR is for G-Sync / FreeSync screens: it caps FPS just below the refresh rate.",
         kind: SettingKind::Choice {
             options: &[
                 choice("Off", "Off"),
                 choice("On", "On"),
                 choice("Adaptive", "Adaptive"),
+                choice("VRR", "VRR"),
             ],
         },
         apply: SettingApply::Live,
@@ -722,8 +771,9 @@ const SETTINGS: &[SettingDef] = &[
         get: |p| json!(p.vsync_mode.as_str()),
         set: |p, v| {
             let raw = coerce_str(v, "vsyncMode")?;
-            let m = VSyncMode::parse(&raw)
-                .ok_or_else(|| format!("invalid vsyncMode '{raw}' (expected Off, On, Adaptive)"))?;
+            let m = VSyncMode::parse(&raw).ok_or_else(|| {
+                format!("invalid vsyncMode '{raw}' (expected Off, On, Adaptive, VRR)")
+            })?;
             p.vsync_mode = m;
             Ok(json!(m.as_str()))
         },

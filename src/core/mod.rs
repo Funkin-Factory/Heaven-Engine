@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod discord_rpc;
 pub mod frame_limiter;
+pub(crate) mod frame_timer;
 pub mod input;
 pub mod local_time;
 pub mod missing_assets;

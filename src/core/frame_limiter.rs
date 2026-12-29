@@ -1,4 +1,5 @@
-//! Frame-rate cap driven by the `framerate` / `unlockedFramerate` preferences.
+//! Frame-rate cap driven by the `framerate` / `unlockedFramerate` preferences, or by the screen's
+//! refresh rate with `vsyncMode: VRR`.
 //!
 //! The limiter runs at the very end of the main schedule (`Last`). After it returns, the
 //! winit runner pumps the OS events that arrived during the wait and starts the next update
@@ -19,8 +20,9 @@
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
+use bevy::window::{Monitor, OnMonitor, PrimaryWindow};
 
-use crate::core::preferences::UserPreferences;
+use crate::core::preferences::{PreferencesData, UserPreferences, VSyncMode};
 use crate::ui::menu_shared::{ActiveScene, AppScene};
 
 /// Lowest / highest accepted `framerate` preference (same range as the options menu).
@@ -33,8 +35,11 @@ pub(crate) const BACKGROUND_MENU_FPS: u32 = 30;
 pub(crate) const BACKGROUND_PLAY_FPS: u32 = 60;
 
 /// Time before the deadline at which the limiter stops sleeping and spins. Rust's
-/// `thread::sleep` uses high-resolution waitable timers on Windows 10 1803+ (~0.5 ms wakeup
-/// jitter) and `nanosleep`/`clock_nanosleep` on Linux/macOS (tens of microseconds).
+/// `thread::sleep` uses high-resolution waitable timers on Windows 10 1803+ and
+/// `nanosleep`/`clock_nanosleep` on Linux/macOS (tens of microseconds late). Measured on an
+/// idle Windows 11 laptop, sleeps wake ~0.5 ms late (median) and ~1.4 ms late (p99), so 600 us
+/// does not absorb every late wakeup. Compared with 1500 us, process CPU at a 120 FPS cap drops
+/// from 161 % to 150 % of one core, with no measurable change in the p99 frame time.
 #[cfg(windows)]
 const SPIN_MARGIN: Duration = Duration::from_micros(600);
 #[cfg(not(windows))]
@@ -49,10 +54,16 @@ pub struct FrameLimiterPlugin {
 #[derive(Resource)]
 struct BackgroundCapEnabled(bool);
 
+/// Refresh rate in millihertz of the screen the game window is on, once it is known. Bevy reads
+/// it when the screen appears, so a rate changed while the game runs counts from the next launch.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ScreenRefresh(pub(crate) Option<u32>);
+
 impl Plugin for FrameLimiterPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(BackgroundCapEnabled(self.background_cap))
-            .add_systems(Last, limit_frame_rate);
+            .init_resource::<ScreenRefresh>()
+            .add_systems(Last, (read_screen_refresh, limit_frame_rate).chain());
     }
 }
 
@@ -64,6 +75,25 @@ pub(crate) fn frame_cap_duration(framerate: u32, unlocked: bool) -> Option<Durat
     }
     let fps = framerate.clamp(MIN_CAPPED_FPS, MAX_CAPPED_FPS);
     Some(Duration::from_nanos(1_000_000_000 / u64::from(fps)))
+}
+
+/// Frame rate that keeps a variable refresh rate screen in range: `hz - hz^2 / 3600`, a common
+/// margin (138 FPS at 144 Hz, 59 at 60 Hz). At the refresh rate itself VSync would hold frames
+/// back again and add its latency. `None` for rates no such screen has.
+pub(crate) fn vrr_fps(refresh_millihertz: u32) -> Option<f64> {
+    let hz = f64::from(refresh_millihertz) / 1000.0;
+    (30.0..=1000.0).contains(&hz).then(|| hz - hz * hz / 3600.0)
+}
+
+/// The player's cap: in VRR mode the one for the screen instead of `framerate`, which still
+/// applies while the refresh rate is unknown.
+pub(crate) fn preferred_cap(prefs: &PreferencesData, screen: ScreenRefresh) -> Option<Duration> {
+    if prefs.vsync_mode == VSyncMode::Vrr
+        && let Some(fps) = screen.0.and_then(vrr_fps)
+    {
+        return Some(Duration::from_secs_f64(1.0 / fps));
+    }
+    frame_cap_duration(prefs.framerate, prefs.unlocked_framerate)
 }
 
 /// Target frame duration while unfocused: the user's cap, or the background cap of the
@@ -121,9 +151,8 @@ impl FramePacer {
 }
 
 /// Sleeps until `SPIN_MARGIN` before `deadline`, then spins in user space until it passes.
-/// Avoids `thread::yield_now` (`SwitchToThread` on Windows) inside the sub-millisecond tail so
-/// the main thread neither hammers kernel syscalls nor surrenders its quantum for a 15.6 ms
-/// scheduler slice right before the frame deadline.
+/// The spin does not call `thread::yield_now`: on Windows, yielding made no measurable
+/// difference to CPU use.
 pub(crate) fn wait_until(deadline: Instant) {
     let now = Instant::now();
     if deadline <= now {
@@ -138,9 +167,23 @@ pub(crate) fn wait_until(deadline: Instant) {
     }
 }
 
+fn read_screen_refresh(
+    window: Query<&OnMonitor, With<PrimaryWindow>>,
+    monitors: Query<&Monitor>,
+    mut screen: ResMut<ScreenRefresh>,
+) {
+    let refresh = window
+        .single()
+        .ok()
+        .and_then(|on| monitors.get(on.0).ok())
+        .and_then(|monitor| monitor.refresh_rate_millihertz);
+    screen.set_if_neq(ScreenRefresh(refresh));
+}
+
 fn limit_frame_rate(
     preferences: Option<Res<UserPreferences>>,
     background_cap: Res<BackgroundCapEnabled>,
+    screen: Res<ScreenRefresh>,
     app_scene: Option<Res<AppScene>>,
     windows: Query<&Window>,
     mut revision: Local<Option<u64>>,
@@ -151,10 +194,9 @@ fn limit_frame_rate(
         return;
     };
     let current = preferences.revision();
-    if *revision != Some(current) {
+    if *revision != Some(current) || screen.is_changed() {
         *revision = Some(current);
-        let snap = preferences.snapshot();
-        *user_cap = frame_cap_duration(snap.framerate, snap.unlocked_framerate);
+        *user_cap = preferred_cap(&preferences.snapshot(), *screen);
     }
     let unfocused = !windows.is_empty() && windows.iter().all(|window| !window.focused);
     let target = match app_scene {

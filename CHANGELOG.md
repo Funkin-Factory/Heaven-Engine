@@ -9,6 +9,10 @@ History before this file exists only in `git log`.
 
 ### Added
 
+- Yellow notice when something outside the game holds it well below the frame rate its settings ask for, such as AMD HYPR-RX Eco at 60 FPS. It needs 5 steady seconds under 85 %, checks that the game is waiting for the screen with the GPU mostly idle, so a computer that cannot keep up gets no notice, and shows once per session. It fades out by itself after 10 seconds, stays while the pointer is over it, and has a Dismiss button for mouse, touch and Ctrl + D. The GPU's work time needs `wgpu` 30.0.2 (MIT OR Apache-2.0) as a direct dependency; Bevy already builds that version, so it adds no build cost.
+- VSync option `VRR` for G-Sync / FreeSync screens (Display & Graphics > VSync): VSync plus an automatic FPS cap just below the refresh rate of the screen the window is on (138 at 144 Hz), instead of the FPS option. It avoids tearing without the latency of waiting for a fixed refresh. The screen and driver must have VRR turned on; the game cannot detect it.
+- Options: a notice above the panel for settings that are only read at startup. It warns while one is selected and, once one changed, lists what is waiting for a restart on every tab.
+- Options > Display & Graphics > Renderer (Windows): Auto (Vulkan when available) or DirectX 12, saved as `renderer`, used from the next launch and showing the API in use. `--renderer`, its shorthands and `WGPU_BACKEND` win over it for one run.
 - Scripting: `set_freeplay_image(slot, path[, x, y])` draws an image in place of a chart's rating in Freeplay: slot `rating:<song>[:<difficulty>]` over each capsule digit, `stars:<song>[:<difficulty>]` instead of the stars, flames and exact rating. QT: Rewired hides Obliterated's rating with its own drawings, which text could not reproduce.
 - Charts can limit the notes on screen: `maxVisibleNotes` in `chart/meta.json`, under `base` or a difficulty, is the most notes drawn at once on each strumline (a Heaven field, V-Slice has none). The nearest notes are drawn and the rest appear as those go away; judging and score do not change. It also replaces the ceiling of 512 notes and 256 holds prepared while loading, so very dense charts need not create sprites mid-song. A value above 500 logs a warning, also shown in the error panel when hot reload is on, with how many notes the chart really needs; an invalid one is reported and ignored. Without the field nothing changes.
 - Mod menu (V-Slice's `ModMenuState` from `preview/public-playtest`), opened from the QuickPanel or Options > Mods: turns mods on and off with the mods they need, orders them with `Ctrl` + up/down, and applies the list by electrocuting the characters in the chairs, which each mod can replace (`ui/mods/characters/mod-bf` and `mod-gf`). See `docs/MOD-MENU.md`. Not included: drag and drop, zip files, one-click downloads, mouse.
@@ -23,7 +27,7 @@ History before this file exists only in `git log`.
 - CI & Windows build/runtime optimization (`.github/workflows/build.yml`, `.github/workflows/verify.yml`, `Cargo.toml`):
   - Added `[profile.ci-release]` (`opt-level = 3`, `lto = "thin"`, `codegen-units = 16`, `strip = true`, `debug-assertions = false`) and made it the default in `build.yml` instead of `debug` (`opt-level = 1` with wgpu D3D12/Vulkan validation layers and `.pdb` emission enabled), while keeping multi-core ThinLTO compilation fast and scoping `Swatinem/rust-cache@v2` keys by platform and profile (`cache-on-failure: "true"`, Android target removed).
   - Excluded Cargo/workspace directories and compiler/linker processes from Windows Defender real-time scanning on `windows-latest` (retaining MSVC `link.exe` so `maudio-sys` resolves UCRT symbols consistently against `libucrt.lib`).
-  - Implemented `ui::menu_shared::trim_process_heap` on Windows via Win32 `HeapCompact(GetProcessHeap(), 0)` (matching Linux's `malloc_trim`), and tightened `core::frame_limiter::wait_until` on Windows (`600 µs` spin margin without `thread::yield_now` `SwitchToThread` syscalls inside the tail spin).
+  - Tightened `core::frame_limiter::wait_until` on Windows: the final spin before each frame deadline drops from 1500 to 600 µs and no longer calls `thread::yield_now`. Measured on a Windows 11 laptop (`bopeebo`, 120 FPS cap): process CPU 161 % → 150 % of one core, with no measurable change in p99 frame time or late frames; the saving comes from the shorter margin, not from removing the yield. `ui::menu_shared::trim_process_heap` stays a no-op on Windows: `HeapCompact` was tried and left the menu's private bytes unchanged.
 - Scripting: a prop spawned or moved (`prop_z`) to a z beyond -1000..1000, where no camera draws it, logs a warning naming the prop; QT: Rewired's outros and flashes used V-Slice `zIndex` values such as 99999 as z and were silently invisible.
 - `char_attach_atlas(target, id, symbol, path, true)` hides what the placeholder symbol draws itself (V-Slice scripts hide it by hand; QT: Rewired's CG5 showed a second, red guide mouth).
 - Scripting: `copy_shader(from, to)` gives a target the built-in sprite shader (drop shadow,
@@ -615,6 +619,10 @@ History before this file exists only in `git log`.
 
 ### Fixed
 
+- Options: the value in the sidebar preview was drawn over the category name. Its text box had a fixed height, and Bevy centres the box instead of the text.
+- `--gl`, `--opengl`, `--dx11` and `--renderer:gl`/`dx11` closed the game with "Unable to find a GPU". They now print a warning and use the automatic renderer, and are no longer listed in the help: Bevy is built without OpenGL, and wgpu's OpenGL backend lacks the texture view formats the engine's sRGB compositing needs.
+- Windows: `--dx12` drew sprites at the position of other sprites. Bevy 0.20.1's sprite shader triggers a wgpu 30 bug on DirectX 12 (gfx-rs/wgpu#4564); `vendor/bevy_sprite_render` is the published 0.20.1 crate (MIT OR Apache-2.0) with Bevy's fix (bevyengine/bevy#26657), used through `[patch.crates-io]` until a Bevy release includes it. It replaces the crates.io copy, so it adds no build cost.
+- Performance overlay `PRIV`, `[MemReport]` `anon` and the editor bridge's `mem_report` `privateBytes` report the private working set on Windows (memory in RAM, Task Manager's "Memory" column) instead of the commit charge (`PrivateUsage`), which also counts memory that is not in RAM: the idle title screen showed ~1 GB instead of ~300 MB, and the figure could not be compared with Linux `RssAnon`. On Windows versions that do not report it, `PRIV` is hidden.
 - Main menu watermark: the text a mod sets with `set_watermark_text` is a paragraph of its own under
   the engine's name, version and notice. It was inserted between the engine name and the version, so
   the version looked like the mod's, and a mod that replaced the text hid the engine name.
@@ -1044,6 +1052,7 @@ History before this file exists only in `git log`.
   chart and could re-emit already spawned notes because `next_note_index` was not adjusted.
 
 ### Changed
+- Windows: `HEAVEN_WGPU_MEMORY_HINTS` now defaults to `memory`. Measured on a laptop with no change in frame times or song loading: 33-41 % less video memory on an RTX 4050, and 230-300 MiB less RAM on its integrated Radeon 760M, which has no memory of its own. `performance` restores the old behaviour; other systems keep it.
 - The engine and assets repositories moved to the `Funkin-Factory` GitHub organization: the submodule URL, the crash dialog's bug report link, `scripts/fetch-bin.mjs` and the README point there. Existing clones: `git remote set-url origin https://github.com/Funkin-Factory/Heaven-Engine.git && git submodule sync`.
 - The engine is now versioned as an alpha, `0.1.0-alpha.1`, instead of a dated prototype: it is
   playable, and a version says whether mods may break, which a date cannot. The main menu
@@ -1315,7 +1324,7 @@ History before this file exists only in `git log`.
   `PlayPreloadTracker` synchronization for async processed textures. Pixel art is never
   compressed; `Low` currently logs once and maps to `Compressed` until scaled atlas layouts exist.
 - Performance overlay (`heaven-app`) now shows both resident (`RAM`) and private/anonymous (`PRIV`:
-  Linux `RssAnon`, Windows `PrivateUsage`) memory; added `HEAVEN_WGPU_MEMORY_HINTS`
+  Linux `RssAnon`, Windows private working set) memory; added `HEAVEN_WGPU_MEMORY_HINTS`
   (`performance` / `memory`).
 - `MemReportPlugin` (`HEAVEN_MEM_REPORT=1`, `HEAVEN_MEM_REPORT_INTERVAL`) and `PlayLoadPipeline`
   per-step load timing logs (`[LoadPipeline]`), reporting process memory split, `/dev/*` GPU

@@ -202,8 +202,9 @@ pub fn configure_process_allocator() {
     }
 }
 
-/// Compacts and releases unused freed heap pages back to the OS (`malloc_trim` on glibc/Linux,
-/// `HeapCompact` on Windows) after heavy scene or menu asset unloads.
+/// Returns unused freed heap arenas to the OS on glibc/Linux so RSS accurately drops after
+/// heavy scene or menu asset unloads. A no-op returning `false` elsewhere: on Windows,
+/// `HeapCompact` was measured to leave the menu's private bytes unchanged.
 pub fn trim_process_heap() -> bool {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
@@ -214,22 +215,7 @@ pub fn trim_process_heap() -> bool {
         // to the kernel via `madvise(MADV_DONTNEED)` without invalidating any live allocations.
         unsafe { malloc_trim(0) != 0 }
     }
-    #[cfg(target_os = "windows")]
-    {
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetProcessHeap() -> *mut std::ffi::c_void;
-            fn HeapCompact(heap: *mut std::ffi::c_void, flags: u32) -> usize;
-        }
-        // SAFETY: `GetProcessHeap` returns the valid default process heap handle for the
-        // lifetime of the process, and `HeapCompact` with flags `0` safely coalesces adjacent
-        // free blocks and decommits trailing free pages under the heap's own lock.
-        unsafe {
-            let heap = GetProcessHeap();
-            !heap.is_null() && HeapCompact(heap, 0) != 0
-        }
-    }
-    #[cfg(not(any(all(target_os = "linux", target_env = "gnu"), target_os = "windows")))]
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
     {
         false
     }

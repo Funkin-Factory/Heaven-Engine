@@ -21,7 +21,8 @@ pub struct LaunchFlags {
     pub vsync: Option<bool>,
     pub no_shaders: bool,
     pub loop_song: bool,
-    pub render_backend: RenderBackend,
+    /// `--renderer` and its shorthands; `None` uses the `renderer` preference.
+    pub render_backend: Option<RenderBackend>,
     pub keybinds: Option<[KeyCode; 4]>,
     pub capture_timestamps_ms: Vec<f64>,
     pub capture_out_dir: Option<PathBuf>,
@@ -55,7 +56,7 @@ impl Default for LaunchFlags {
             vsync: None,
             no_shaders: false,
             loop_song: false,
-            render_backend: RenderBackend::Auto,
+            render_backend: None,
             keybinds: None,
             capture_timestamps_ms: Vec::new(),
             capture_out_dir: None,
@@ -172,15 +173,17 @@ impl LaunchFlags {
                 }
                 "--renderer" | "--render" | "--backend" => {
                     if let Some(v) = take_value(inline_val, &mut iter) {
-                        out.render_backend = parse_render_backend(&v);
+                        out.render_backend = Some(parse_render_backend(&v));
                     }
                 }
-                "--vulkan" => out.render_backend = RenderBackend::Vulkan,
-                "--dx12" | "--d3d12" | "--directx12" => out.render_backend = RenderBackend::Dx12,
-                "--dx11" | "--d3d11" | "--directx11" | "--gl" | "--opengl" => {
-                    out.render_backend = RenderBackend::Gl;
+                "--vulkan" => out.render_backend = Some(RenderBackend::Vulkan),
+                "--dx12" | "--d3d12" | "--directx12" => {
+                    out.render_backend = Some(RenderBackend::Dx12);
                 }
-                "--metal" => out.render_backend = RenderBackend::Metal,
+                "--dx11" | "--d3d11" | "--directx11" | "--gl" | "--opengl" => {
+                    out.render_backend = Some(opengl_unavailable(key));
+                }
+                "--metal" => out.render_backend = Some(RenderBackend::Metal),
                 "--kb" | "--keybinds" => {
                     if let Some(v) = take_value(inline_val, &mut iter) {
                         match parse_keybinds(&v) {
@@ -254,8 +257,8 @@ impl LaunchFlags {
              \x20 --vsync / --no-vsync        Override HEAVEN_VSYNC\n\
              \x20 --no-shader / --no-shaders  Disable stage/character shaders (--shaders to enable)\n\
              \x20 --loop                      Loop the current song when it ends\n\
-             \x20 --renderer:<api>            Select GPU backend: auto, vulkan, dx12, dx11/gl, metal\n\
-             \x20 --vulkan / --dx12 / --gl    Shorthand GPU backend flags\n\
+             \x20 --renderer:<api>            Select GPU backend: auto, vulkan, dx12, metal\n\
+             \x20 --vulkan / --dx12 / --metal Shorthand GPU backend flags\n\
              \x20 --kb:<keys>                 Temporary note keybinds in left,down,up,right order (e.g. askl or a,s,up,right)\n\
              \x20 --capture-ms:<ms,...>       Capture screenshots at sorted ms and exit\n\
              \x20 --capture-out:<dir>         Output directory for --capture-ms (default: captures)\n\
@@ -316,12 +319,20 @@ fn parse_bool_flag(inline: Option<&str>, default_on: bool) -> bool {
     }
 }
 
+/// OpenGL (also what the DirectX 11 names stood for) cannot run the game: Bevy is built without
+/// it, and wgpu's OpenGL backend lacks the texture view formats that sRGB compositing
+/// (`core::render::compositing`) needs. Old shortcuts still start, with the default renderer.
+fn opengl_unavailable(requested: &str) -> RenderBackend {
+    eprintln!("Warning: '{requested}' is not supported (OpenGL); using the automatic renderer");
+    RenderBackend::Auto
+}
+
 fn parse_render_backend(raw: &str) -> RenderBackend {
     match raw.trim().to_ascii_lowercase().as_str() {
         "vulkan" | "vk" => RenderBackend::Vulkan,
         "dx12" | "d3d12" | "directx12" | "directx-12" => RenderBackend::Dx12,
         "dx11" | "d3d11" | "directx11" | "directx-11" | "gl" | "opengl" | "gles" => {
-            RenderBackend::Gl
+            opengl_unavailable(raw)
         }
         "metal" => RenderBackend::Metal,
         _ => RenderBackend::Auto,

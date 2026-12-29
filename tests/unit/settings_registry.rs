@@ -45,6 +45,7 @@ fn registry_covers_the_full_preferences_schema() {
         "framerate",
         "unlockedFramerate",
         "vsyncMode",
+        "renderer",
         "naughtyness",
         "downscroll",
         "middlescroll",
@@ -129,7 +130,8 @@ fn choice_options_match_stored_formats_and_enum_order() {
     // Stepping order equals the enums' own next() order.
     let vsync = setting_def("vsyncMode").unwrap();
     assert_eq!(vsync.step_value(&json!("On"), 1), Some(json!("Adaptive")));
-    assert_eq!(vsync.step_value(&json!("Off"), -1), Some(json!("Adaptive")));
+    assert_eq!(vsync.step_value(&json!("Adaptive"), 1), Some(json!("VRR")));
+    assert_eq!(vsync.step_value(&json!("Off"), -1), Some(json!("VRR")));
     let hud = setting_def("scoreHudMode").unwrap();
     assert_eq!(hud.step_value(&json!("detailed"), 1), Some(json!("vslice")));
 }
@@ -550,4 +552,84 @@ fn lyric_styling_is_left_to_mods_not_preferences() {
     let subtitles = setting_def("subtitles").expect("the subtitles toggle stays");
     assert_eq!(subtitles.category, SettingCategory::Subtitles);
     assert_eq!(SettingCategory::Subtitles.label(), "Subtitles");
+}
+
+#[test]
+fn renderer_preference_only_picks_directx12_on_windows() {
+    use crate::core::preferences::RendererPref::{Auto, DirectX12};
+    use heaven_app::RenderBackend as Backend;
+
+    assert_eq!(DirectX12.startup_backend(None, false, true), Backend::Dx12);
+    assert_eq!(Auto.startup_backend(None, false, true), Backend::Auto);
+    // A file shared with Linux or macOS must still start there.
+    assert_eq!(DirectX12.startup_backend(None, false, false), Backend::Auto);
+    // `WGPU_BACKEND` and the command line win over the saved value.
+    assert_eq!(DirectX12.startup_backend(None, true, true), Backend::Auto);
+    for flag in [Backend::Auto, Backend::Vulkan, Backend::Metal] {
+        assert_eq!(DirectX12.startup_backend(Some(flag), false, true), flag);
+    }
+}
+
+#[test]
+fn an_unknown_renderer_name_keeps_the_other_preferences() {
+    let data: PreferencesData =
+        serde_json::from_str(r#"{"renderer": "Direct3D 13", "framerate": 144}"#).unwrap();
+    assert_eq!(data.renderer.as_str(), "Auto");
+    assert_eq!(data.framerate, 144);
+
+    let data: PreferencesData = serde_json::from_str(r#"{"renderer": "DirectX12"}"#).unwrap();
+    assert_eq!(data.get_field("renderer"), Some(json!("DirectX12")));
+    let saved = serde_json::to_value(&data).unwrap();
+    assert_eq!(saved["renderer"], json!("DirectX12"));
+}
+
+#[test]
+fn restart_notice_lists_changed_startup_settings() {
+    use crate::core::preferences::registry::RestartBaseline;
+    use crate::ui::options_menu::restart_notice;
+
+    let mut data = PreferencesData::default();
+    let baseline = RestartBaseline::new(&data);
+    let live = OptionsAction::Setting("framerate");
+    let restart = OptionsAction::Setting("renderer");
+
+    // Nothing changed: only a row that needs a restart warns about it.
+    assert_eq!(restart_notice(&live, &baseline.pending(&data)), None);
+    assert!(restart_notice(&restart, &baseline.pending(&data)).is_some());
+
+    // Changed: the notice stays on every row. Live settings never count.
+    data.set_field("framerate", &json!(144)).unwrap();
+    data.set_field("renderer", &json!("DirectX12")).unwrap();
+    assert_eq!(baseline.pending(&data), ["Renderer"]);
+    assert_eq!(
+        restart_notice(&live, &baseline.pending(&data)).as_deref(),
+        Some("RESTART THE GAME TO APPLY: RENDERER")
+    );
+
+    // Back to the value of this run: nothing to restart for.
+    data.set_field("renderer", &json!("Auto")).unwrap();
+    assert!(baseline.pending(&data).is_empty());
+}
+
+#[test]
+fn vrr_rows_explain_the_automatic_cap() {
+    use crate::ui::options_menu::vrr_note;
+
+    let vsync = OptionsAction::Setting("vsyncMode");
+    let fps = OptionsAction::Setting("framerate");
+    assert_eq!(
+        vrr_note(&vsync, Some(144_000)),
+        " Screen: 144 Hz, FPS cap: 138."
+    );
+    assert_eq!(
+        vrr_note(&fps, Some(144_000)),
+        " Not used while VSync is VRR."
+    );
+    // Without a refresh rate the FPS option is what caps, so its row says nothing.
+    assert!(vrr_note(&vsync, None).contains("FPS option applies"));
+    assert_eq!(vrr_note(&fps, None), "");
+    assert_eq!(
+        vrr_note(&OptionsAction::Setting("renderer"), Some(144_000)),
+        ""
+    );
 }

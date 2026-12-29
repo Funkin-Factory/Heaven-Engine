@@ -6,17 +6,22 @@
 //! Page Up/Down switch category); this module only draws `MainMenuState`.
 
 use bevy::prelude::*;
+use bevy::render::renderer::RenderAdapterInfo;
 use bevy::sprite::Anchor;
 use bevy::text::{Justify, TextBounds};
 
-use crate::core::preferences::UserPreferences;
-use crate::core::preferences::registry::DeviceCapabilities;
+use crate::core::frame_limiter::{ScreenRefresh, vrr_fps};
+use crate::core::preferences::registry::{
+    DeviceCapabilities, RestartBaseline, SettingApply, setting_def,
+};
+use crate::core::preferences::{UserPreferences, VSyncMode};
 use crate::mods::ModRegistry;
 use crate::utils::constants::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use super::genesis_style::{ACCENT_CYAN, flx, rect_tl, vcr_font, vcr_text};
 use super::main_menu::{
-    MainMenuState, MainMenuSubScreen, OptionsItem, OptionsTab, display_options_items_for_caps,
+    MainMenuState, MainMenuSubScreen, OptionsAction, OptionsItem, OptionsTab,
+    display_options_items_for_caps,
 };
 use super::menu_shared::{ActiveScene, AppScene};
 
@@ -45,6 +50,7 @@ const NAV_BUTTON: f32 = 40.0;
 const CARD_H: f32 = 62.0;
 const CARD_GAP: f32 = 8.0;
 const DESC_H: f32 = 200.0;
+const NOTICE_YELLOW: Color = Color::srgb(1.0, 0.85, 0.2);
 
 /// Draw state of the Options screen.
 #[derive(Resource, Default)]
@@ -69,6 +75,9 @@ struct OptionsAssets<'w> {
     asset_server: Res<'w, AssetServer>,
     prefs: Option<Res<'w, UserPreferences>>,
     device_caps: Option<Res<'w, DeviceCapabilities>>,
+    restart_baseline: Option<Res<'w, RestartBaseline>>,
+    adapter: Option<Res<'w, RenderAdapterInfo>>,
+    screen: Option<Res<'w, ScreenRefresh>>,
 }
 
 fn tab_width(label: &str) -> f32 {
@@ -112,6 +121,40 @@ fn mod_tab_footer(tab: OptionsTab<'_>, mods: &ModRegistry) -> Option<String> {
     } else {
         format!("{title} v{}", version.trim_start_matches(['v', 'V']))
     })
+}
+
+/// What VRR mode means for the selected row: the cap in use, or that the row has no effect.
+pub(crate) fn vrr_note(selected: &OptionsAction, refresh_millihertz: Option<u32>) -> String {
+    let cap = refresh_millihertz.and_then(|mhz| Some((mhz, vrr_fps(mhz)?)));
+    match (selected, cap) {
+        (OptionsAction::Setting("vsyncMode"), Some((mhz, fps))) => format!(
+            " Screen: {:.0} Hz, FPS cap: {fps:.0}.",
+            f64::from(mhz) / 1000.0
+        ),
+        (OptionsAction::Setting("vsyncMode"), None) => {
+            " Unknown refresh rate: the FPS option applies.".to_string()
+        }
+        (OptionsAction::Setting("framerate" | "unlockedFramerate"), Some(_)) => {
+            " Not used while VSync is VRR.".to_string()
+        }
+        _ => String::new(),
+    }
+}
+
+/// The notice above the panel about settings that are only read at startup: what is waiting for a
+/// restart, or a warning while such a setting is selected.
+pub(crate) fn restart_notice(selected: &OptionsAction, pending: &[&str]) -> Option<String> {
+    if !pending.is_empty() {
+        return Some(format!(
+            "RESTART THE GAME TO APPLY: {}",
+            pending.join(", ").to_uppercase()
+        ));
+    }
+    let OptionsAction::Setting(key) = selected else {
+        return None;
+    };
+    (setting_def(key)?.apply == SettingApply::Restart)
+        .then(|| "CHANGES TO THIS OPTION APPLY AFTER RESTARTING THE GAME".to_string())
 }
 
 /// First visible row of a category list of `len` rows so `selected` stays on screen.
@@ -169,7 +212,7 @@ fn draw_options_system(
     }
 
     let caps = assets.device_caps.as_deref().copied().unwrap_or_default();
-    let items = display_options_items_for_caps(
+    let mut items = display_options_items_for_caps(
         menu.rebinding_key,
         menu.rebinding_mod_key.as_ref(),
         &app_scene,
@@ -180,6 +223,30 @@ fn draw_options_system(
         return;
     }
     let selected = menu.options_idx.min(items.len() - 1);
+    if let Some(adapter) = &assets.adapter
+        && items[selected].action == OptionsAction::Setting("renderer")
+    {
+        let in_use = match adapter.backend.to_str() {
+            "vulkan" => "Vulkan",
+            "dx12" => "DirectX 12",
+            other => other,
+        };
+        items[selected]
+            .description
+            .push_str(&format!(" In use now: {in_use}."));
+    }
+    if let Some(prefs) = &assets.prefs
+        && prefs.snapshot().vsync_mode == VSyncMode::Vrr
+    {
+        let refresh = assets.screen.as_ref().and_then(|screen| screen.0);
+        let note = vrr_note(&items[selected].action, refresh);
+        items[selected].description.push_str(&note);
+    }
+    let pending = match (&assets.restart_baseline, &assets.prefs) {
+        (Some(baseline), Some(prefs)) => baseline.pending(&prefs.snapshot()),
+        _ => Vec::new(),
+    };
+    let notice = restart_notice(&items[selected].action, &pending);
     let cats = tabs(&items);
     let active_cat = items[selected].tab();
     let active_tab = cats.iter().position(|c| *c == active_cat).unwrap_or(0);
@@ -219,7 +286,8 @@ fn draw_options_system(
             .map(|i| i.value.as_str())
             .collect::<Vec<_>>()
             .join("\u{1}")
-    ) + items[selected].description.as_str();
+    ) + items[selected].description.as_str()
+        + notice.as_deref().unwrap_or_default();
     if signature == view.signature {
         return;
     }
@@ -278,6 +346,22 @@ fn draw_options_system(
                 Anchor::BOTTOM_LEFT,
                 Justify::Left,
                 flx(PANEL_X, PANEL_Y - 6.0, Z_TEXT),
+            ),
+            OptionsEntity,
+            OptionsDynamic,
+        ));
+    }
+
+    if let Some(notice) = notice {
+        commands.spawn((
+            vcr_text(
+                &font,
+                notice,
+                16.0,
+                NOTICE_YELLOW,
+                Anchor::BOTTOM_RIGHT,
+                Justify::Right,
+                flx(PANEL_X + PANEL_W, PANEL_Y - 6.0, Z_TEXT),
             ),
             OptionsEntity,
             OptionsDynamic,
@@ -396,11 +480,12 @@ fn draw_options_system(
             format!("< {} >", item.value),
             32.0,
             Color::WHITE,
-            Anchor::CENTER,
+            // Anchored by its top: a long value wraps downwards, away from the category name.
+            Anchor::TOP_CENTER,
             Justify::Center,
-            flx(side_x + SIDEBAR_W * 0.5, preview_mid + 5.0, Z_TEXT),
+            flx(side_x + SIDEBAR_W * 0.5, preview_mid - 14.0, Z_TEXT),
         ),
-        TextBounds::from(Vec2::new(SIDEBAR_W - 40.0, 120.0)),
+        TextBounds::new_horizontal(SIDEBAR_W - 40.0),
         OptionsEntity,
         OptionsDynamic,
     ));
@@ -554,14 +639,23 @@ fn spawn_static(commands: &mut Commands, assets: &OptionsAssets) {
     ));
 }
 
+/// Remembers the restart-only settings this run started with.
+fn capture_restart_baseline(mut commands: Commands, prefs: Option<Res<UserPreferences>>) {
+    if let Some(prefs) = prefs {
+        commands.insert_resource(RestartBaseline::new(&prefs.snapshot()));
+    }
+}
+
 /// Draws the Options sub-screen after the main menu has handled input.
 pub struct OptionsMenuPlugin;
 
 impl Plugin for OptionsMenuPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<OptionsView>().add_systems(
-            Update,
-            draw_options_system.after(super::main_menu::tick_main_menu_system),
-        );
+        app.init_resource::<OptionsView>()
+            .add_systems(Startup, capture_restart_baseline)
+            .add_systems(
+                Update,
+                draw_options_system.after(super::main_menu::tick_main_menu_system),
+            );
     }
 }

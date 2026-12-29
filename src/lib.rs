@@ -158,7 +158,11 @@ fn start_game(mut flags: LaunchFlags) {
     let present_mode = Some(pref_snap.vsync_mode.to_present_mode());
     let fullscreen = pref_snap.auto_fullscreen;
     let debug_display_cfg = pref_snap.debug_display_config();
-    let render_backend = flags.render_backend;
+    let render_backend = pref_snap.renderer.startup_backend(
+        flags.render_backend,
+        std::env::var_os("WGPU_BACKEND").is_some(),
+        cfg!(windows),
+    );
     // Captures and the editor drive the game from outside its window: keep their full rate.
     let background_cap =
         flags.capture_timestamps_ms.is_empty() && flags.editor_bridge_port.is_none();
@@ -197,7 +201,12 @@ fn start_game(mut flags: LaunchFlags) {
                 .add_plugins((
                     AnimationsPlugin,
                     AlphabetPlugin,
-                    FrameLimiterPlugin { background_cap },
+                    (
+                        FrameLimiterPlugin { background_cap },
+                        ui::fps_warning::FpsWarningPlugin {
+                            enabled: background_cap,
+                        },
+                    ),
                     (MemReportPlugin, PipelineReportPlugin, PipelineWarmupPlugin),
                     LoadingScreenPlugin,
                     SoundTrayPlugin,

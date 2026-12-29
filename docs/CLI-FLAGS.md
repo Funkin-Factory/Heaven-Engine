@@ -32,8 +32,8 @@ explicitly. Unknown flags are ignored.
 | `--loop` | `--loop-song`; `--no-loop` | bool | `false` | Restart the song when it ends. |
 | `--vsync` / `--no-vsync` | | bool | user preference | Override the VSync preference for this run. |
 | `--no-shaders` | `--no-shader`, `--noshader(s)`, `--disable-shader(s)`; `--shaders:false` | bool | `false` | Disable stage, character and post-processing shaders. |
-| `--renderer:<api>` | `--render`, `--backend` | string | `auto` | GPU backend: `auto`, `vulkan`, `dx12`, `dx11`/`gl`, `metal`. |
-| `--vulkan`, `--dx12`, `--dx11`, `--gl`, `--metal` | `--d3d12`, `--directx12`, `--d3d11`, `--directx11`, `--opengl` | | | Backend shorthands. |
+| `--renderer:<api>` | `--render`, `--backend` | string | user preference | GPU backend for this run: `auto`, `vulkan`, `dx12`, `metal`. Wins over the `renderer` preference (Options > Display & Graphics, Windows only) and `WGPU_BACKEND`. |
+| `--vulkan`, `--dx12`, `--metal` | `--d3d12`, `--directx12` | | | Backend shorthands. |
 | `--kb:<keys>` | `--keybinds` | string | | Temporary note keys in left, down, up, right order: four characters (`askl`) or four comma-separated names (`a,s,up,right`). Invalid values are ignored with a warning. |
 | `--capture-ms:<ms,…>` | | list of f64 | | Take screenshots at these song times (sorted, deduplicated) and exit. If the song cannot be loaded, prints `[PARITY] ERROR <message>` and exits with code 2 (no crash dialog). |
 | `--capture-out:<dir>` | | path | `captures` | Output directory for `--capture-ms`. |
@@ -54,7 +54,7 @@ explicitly. Unknown flags are ignored.
 | `HEAVEN_MEM_REPORT` | off | `1`/`true`/`on`/`yes` enables periodic `[MemReport]` memory, asset-counter and per-step load-timing logs. |
 | `HEAVEN_MEM_REPORT_INTERVAL` | `5` | Interval in seconds between periodic `[MemReport]` logs when `HEAVEN_MEM_REPORT` is enabled. |
 | `HEAVEN_PIPELINE_REPORT` | off | `1`/`true`/`on`/`yes` logs a `[PipelineReport]` line for every render pipeline once it is ready or failed: frames and ms it waited, longest frame meanwhile, label and shader path. |
-| `HEAVEN_WGPU_MEMORY_HINTS` | `performance` | Overrides wgpu allocator hints (`performance` or `memory` / `memory-usage`). |
+| `HEAVEN_WGPU_MEMORY_HINTS` | `memory` on Windows, `performance` elsewhere | Overrides wgpu allocator hints (`performance` or `memory` / `memory-usage`). |
 | `VK_LOADER_DRIVERS_DISABLE` | auto on Linux | Standard Vulkan loader variable. On Linux, when no `VK_*` driver variable is set and a GPU driver is detected, the engine sets `lvp_icd*,radeon_icd*` (keeping `radeon_icd*` on AMD GPUs) to avoid mapping unused `libLLVM`. Set e.g. `VK_LOADER_DRIVERS_DISABLE=` to opt out. |
 | `HEAVEN_COMPOSER_BIN` | | Path to the external chart editor executable, used by the QuickPanel launcher. |
 | `HEAVEN_USERDATA_DIR` | debug: `<project>/userdata`; release: OS user dir | Overrides the directory used for `preferences.json`, `sound.json`, `save.json`, `replays/`, `screenshots/`, `texture-cache/` and `shader-cache/` in both debug and release builds. |

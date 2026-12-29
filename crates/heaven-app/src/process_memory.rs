@@ -7,8 +7,10 @@
 ///
 /// `resident_bytes` is what the overlay's `RAM` line shows: Linux `VmRSS`, Windows working set.
 /// It includes the mapped executable, shared libraries and memory that GPU drivers map into
-/// the process. `private_bytes` is the process' own memory: Linux `RssAnon`, Windows
-/// `PrivateUsage` (the commit charge, Task Manager's "Commit size" column).
+/// the process. `private_bytes` is the part of it that belongs to the process alone: Linux
+/// `RssAnon`, Windows private working set (Task Manager's default "Memory" column). It is not
+/// the Windows commit charge (`PrivateUsage`), which also counts memory that is not in RAM.
+/// `None` on Windows versions that do not report the private working set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ProcessMemory {
     pub resident_bytes: u64,
@@ -123,9 +125,11 @@ mod imp {
 mod imp {
     use super::ProcessMemory;
 
-    /// `PROCESS_MEMORY_COUNTERS_EX` from `psapi.h`.
+    /// `PROCESS_MEMORY_COUNTERS_EX2` from `psapi.h` (Windows 10/11 22H2 with the September 2023
+    /// update, or later).
     #[repr(C)]
-    struct ProcessMemoryCountersEx {
+    #[derive(Default)]
+    struct ProcessMemoryCountersEx2 {
         cb: u32,
         _page_fault_count: u32,
         _peak_working_set_size: usize,
@@ -136,44 +140,47 @@ mod imp {
         _quota_non_paged_pool_usage: usize,
         _pagefile_usage: usize,
         _peak_pagefile_usage: usize,
-        private_usage: usize,
+        _private_usage: usize,
+        private_working_set_size: usize,
+        _shared_commit_usage: u64,
     }
+
+    /// Size of `PROCESS_MEMORY_COUNTERS_EX`, the part of the structure older versions know.
+    const COUNTERS_EX_SIZE: usize =
+        std::mem::offset_of!(ProcessMemoryCountersEx2, private_working_set_size);
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetCurrentProcess() -> *mut std::ffi::c_void;
         fn K32GetProcessMemoryInfo(
             process: *mut std::ffi::c_void,
-            ppsmem_counters: *mut ProcessMemoryCountersEx,
+            ppsmem_counters: *mut ProcessMemoryCountersEx2,
             cb: u32,
         ) -> i32;
     }
 
-    pub(super) fn process_memory() -> Option<ProcessMemory> {
-        let mut counters = ProcessMemoryCountersEx {
-            cb: std::mem::size_of::<ProcessMemoryCountersEx>() as u32,
-            _page_fault_count: 0,
-            _peak_working_set_size: 0,
-            working_set_size: 0,
-            _quota_peak_paged_pool_usage: 0,
-            _quota_paged_pool_usage: 0,
-            _quota_peak_non_paged_pool_usage: 0,
-            _quota_non_paged_pool_usage: 0,
-            _pagefile_usage: 0,
-            _peak_pagefile_usage: 0,
-            private_usage: 0,
+    /// Fills the first `size` bytes of the counters, or returns `None` when the call fails.
+    fn query(size: usize) -> Option<ProcessMemoryCountersEx2> {
+        let mut counters = ProcessMemoryCountersEx2 {
+            cb: size as u32,
+            ..Default::default()
         };
-
         // SAFETY: GetCurrentProcess returns a valid pseudo-handle for this process, and
-        // `counters` is a properly aligned, stack-allocated `PROCESS_MEMORY_COUNTERS_EX` whose
-        // `cb` is its size, which tells the API to fill the extended structure.
-        let ok = unsafe {
-            let handle = GetCurrentProcess();
-            K32GetProcessMemoryInfo(handle, &mut counters, counters.cb)
-        };
-        (ok != 0).then_some(ProcessMemory {
+        // `counters` is a properly aligned, stack-allocated structure of at least `size` bytes
+        // (callers pass its full size or that of its `PROCESS_MEMORY_COUNTERS_EX` prefix).
+        let ok =
+            unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+        (ok != 0).then_some(counters)
+    }
+
+    pub(super) fn process_memory() -> Option<ProcessMemory> {
+        let counters = query(std::mem::size_of::<ProcessMemoryCountersEx2>())
+            .or_else(|| query(COUNTERS_EX_SIZE))?;
+        // Zero means that this Windows version left the field untouched.
+        let private = counters.private_working_set_size;
+        Some(ProcessMemory {
             resident_bytes: counters.working_set_size as u64,
-            private_bytes: Some(counters.private_usage as u64),
+            private_bytes: (private > 0).then_some(private as u64),
             file_bytes: None,
             shmem_bytes: None,
         })
@@ -236,5 +243,23 @@ Rss:                2048 kB
         let mem = process_memory().expect("supported platform");
         assert!(mem.resident_bytes > 0);
         assert!(mem.private_bytes.is_some_and(|b| b > 0));
+    }
+
+    /// Allocated memory that was never written is not in RAM, so it must not count as private
+    /// (the Windows commit charge would grow by the whole allocation).
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn untouched_allocations_are_not_private_memory() {
+        const SIZE: usize = 256 * 1024 * 1024;
+        let private = || {
+            process_memory()
+                .and_then(|m| m.private_bytes)
+                .expect("private memory reported")
+        };
+        let before = private();
+        let untouched = std::hint::black_box(vec![0u8; SIZE]);
+        let growth = private().saturating_sub(before);
+        assert_eq!(untouched.len(), SIZE);
+        assert!(growth < SIZE as u64 / 4, "grew by {growth} bytes");
     }
 }

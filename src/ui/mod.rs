@@ -2,6 +2,7 @@ pub mod bitmap_font;
 pub(crate) mod char_select;
 pub mod controller_setup;
 pub mod crisp_text;
+pub(crate) mod fps_warning;
 pub mod freeplay;
 pub mod freeplay_data;
 pub mod freeplay_menu;

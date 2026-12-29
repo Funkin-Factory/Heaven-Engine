@@ -11,6 +11,7 @@ use bevy::prelude::{
     App, KeyCode, MessageReader, Plugin, PreUpdate, Query, ResMut, Resource, warn,
 };
 use bevy::window::PresentMode;
+use heaven_app::RenderBackend;
 use heaven_app::{DebugDisplayConfig, DebugDisplayMode, resolve_user_paths};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -69,12 +70,71 @@ impl TextureQuality {
     }
 }
 
+/// Graphics API the player chose for the next launch. Only Windows has a real choice; the value
+/// is kept but ignored elsewhere, so `preferences.json` can be shared between systems.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(from = "String")]
+pub enum RendererPref {
+    /// Vulkan when the GPU driver has it, otherwise the next API that works.
+    #[default]
+    Auto,
+    DirectX12,
+}
+
+impl RendererPref {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::DirectX12 => "DirectX12",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw
+            .trim()
+            .to_ascii_lowercase()
+            .replace(['_', '-', ' '], "")
+            .as_str()
+        {
+            "auto" => Some(Self::Auto),
+            "directx12" | "dx12" | "d3d12" => Some(Self::DirectX12),
+            _ => None,
+        }
+    }
+
+    /// Backend to start with: a command line flag wins, then `WGPU_BACKEND` (which Bevy reads
+    /// itself for `Auto`), then this preference, only on Windows.
+    pub fn startup_backend(
+        self,
+        flag: Option<RenderBackend>,
+        env_backend: bool,
+        windows: bool,
+    ) -> RenderBackend {
+        match (flag, self) {
+            (Some(backend), _) => backend,
+            (None, Self::DirectX12) if windows && !env_backend => RenderBackend::Dx12,
+            (None, _) => RenderBackend::Auto,
+        }
+    }
+}
+
+/// An unknown name (a newer version's file) must not discard every other preference.
+impl From<String> for RendererPref {
+    fn from(raw: String) -> Self {
+        Self::parse(&raw).unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum VSyncMode {
     Off,
     #[default]
     On,
     Adaptive,
+    /// For variable refresh rate screens (G-Sync, FreeSync): VSync plus a frame cap just below
+    /// the refresh rate (`core::frame_limiter`), so the screen follows the game.
+    #[serde(rename = "VRR")]
+    Vrr,
 }
 
 impl VSyncMode {
@@ -83,6 +143,7 @@ impl VSyncMode {
             Self::Off => "Off",
             Self::On => "On",
             Self::Adaptive => "Adaptive",
+            Self::Vrr => "VRR",
         }
     }
 
@@ -91,6 +152,7 @@ impl VSyncMode {
             "off" | "false" | "0" | "none" => Some(Self::Off),
             "on" | "true" | "1" | "vsync" => Some(Self::On),
             "adaptive" | "relaxed" => Some(Self::Adaptive),
+            "vrr" | "gsync" | "g-sync" | "freesync" => Some(Self::Vrr),
             _ => None,
         }
     }
@@ -99,15 +161,17 @@ impl VSyncMode {
         match self {
             Self::Off => Self::On,
             Self::On => Self::Adaptive,
-            Self::Adaptive => Self::Off,
+            Self::Adaptive => Self::Vrr,
+            Self::Vrr => Self::Off,
         }
     }
 
     pub fn prev(self) -> Self {
         match self {
-            Self::Off => Self::Adaptive,
+            Self::Off => Self::Vrr,
             Self::On => Self::Off,
             Self::Adaptive => Self::On,
+            Self::Vrr => Self::Adaptive,
         }
     }
 
@@ -116,6 +180,8 @@ impl VSyncMode {
             Self::Off => PresentMode::AutoNoVsync,
             Self::On => PresentMode::AutoVsync,
             Self::Adaptive => PresentMode::FifoRelaxed,
+            // Strict: a frame later than the screen's slowest refresh must not tear.
+            Self::Vrr => PresentMode::Fifo,
         }
     }
 }
@@ -316,6 +382,7 @@ pub struct PreferencesData {
     pub framerate: u32,
     pub unlocked_framerate: bool,
     pub vsync_mode: VSyncMode,
+    pub renderer: RendererPref,
     pub naughtyness: bool,
     pub downscroll: bool,
     pub middlescroll: bool,
@@ -375,6 +442,7 @@ impl Default for PreferencesData {
             framerate: 60,
             unlocked_framerate: false,
             vsync_mode: VSyncMode::On,
+            renderer: RendererPref::Auto,
             naughtyness: true,
             downscroll: false,
             middlescroll: false,

@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::core::frame_limiter::{
-    FramePacer, background_frame_duration, frame_cap_duration, wait_until,
+    FramePacer, ScreenRefresh, background_frame_duration, frame_cap_duration, preferred_cap,
+    vrr_fps, wait_until,
 };
 use crate::play::song::{chart_notes_from_json, chart_notes_from_json_all_difficulties};
 use crate::scripting::ScriptValue;
@@ -290,4 +291,34 @@ fn vslice_notes_keep_their_params_and_take_the_side_from_d() {
     assert!(notes.opponent_notes.iter().all(|n| n.params.is_none()));
     // A `p` that is neither a side nor a parameter list is a chart error.
     assert!(chart_notes_from_json(r#"{"hard": [{"t": 1, "d": 0, "p": 5}]}"#, "hard").is_err());
+}
+
+#[test]
+fn vrr_caps_just_below_the_refresh_rate() {
+    for (millihertz, expected) in [(60_000, 59.0), (143_981, 138.2), (240_000, 224.0)] {
+        let fps = vrr_fps(millihertz).unwrap();
+        assert!((fps - expected).abs() < 0.05, "{millihertz} mHz -> {fps}");
+    }
+    assert_eq!(vrr_fps(0), None);
+    assert_eq!(vrr_fps(u32::MAX), None);
+}
+
+#[test]
+fn vrr_replaces_the_fps_option_only_with_a_known_screen() {
+    use crate::core::preferences::{PreferencesData, VSyncMode};
+
+    let mut prefs = PreferencesData {
+        framerate: 60,
+        vsync_mode: VSyncMode::Vrr,
+        ..Default::default()
+    };
+    let screen = ScreenRefresh(Some(144_000));
+    let fps = |cap: Option<Duration>| cap.map(|d| (1.0 / d.as_secs_f64()).round());
+    assert_eq!(fps(preferred_cap(&prefs, screen)), Some(138.0));
+    assert_eq!(fps(preferred_cap(&prefs, ScreenRefresh(None))), Some(60.0));
+    // An unlocked frame rate would push past the refresh rate, out of the VRR range.
+    prefs.unlocked_framerate = true;
+    assert_eq!(fps(preferred_cap(&prefs, screen)), Some(138.0));
+    prefs.vsync_mode = VSyncMode::On;
+    assert_eq!(preferred_cap(&prefs, screen), None);
 }

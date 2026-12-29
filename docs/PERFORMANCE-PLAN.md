@@ -64,8 +64,54 @@ in-game overlay's `PRIV` counter).
 
 Windows Task Manager's default "Memory" column is the *private* working set, which excludes the
 mapped executable and shared driver libraries. The in-game `DebugDisplayMode::Advanced` overlay
-now shows both `RAM` (resident) and `PRIV` (private/anonymous: Linux `RssAnon`, Windows
-`PrivateUsage`) so comparisons are like-for-like.
+shows both `RAM` (resident: Linux `VmRSS`, Windows working set) and `PRIV` (private memory in RAM:
+Linux `RssAnon`, Windows private working set). These are the closest equivalents, not identical
+counters: GPU drivers map their memory differently on each system.
+
+Do not compare them with the Windows commit charge (`PrivateUsage`, "Private Bytes", Task Manager's
+"Commit size"), which also counts memory that is not in RAM. `PRIV` showed it on Windows until
+2026-12-28. Title screen, idle, `ci-release` build at `99639b7`, Windows 11, RTX 4050 Laptop, median
+of 3 runs:
+
+| Options | Working set (`RAM`) | Private working set (`PRIV`) | Commit charge |
+| :--- | ---: | ---: | ---: |
+| Default (Vulkan) | 443 MiB | 298 MiB | 997 MiB |
+| Vulkan, `HEAVEN_WGPU_MEMORY_HINTS=memory` | 443 MiB | 298 MiB | 685 MiB |
+| `--dx12` | 504 MiB | 382 MiB | 921 MiB |
+| `--dx12`, `HEAVEN_WGPU_MEMORY_HINTS=memory` | 326 MiB | 204 MiB | 545 MiB |
+
+That build drew sprites at the wrong positions with `--dx12`: naga 30.0.2 adds the first instance twice
+when a shader copies `instance_index` into a `let` (gfx-rs/wgpu#4564, fixed in wgpu 31.0.0), and Bevy
+0.20.1's sprite shader does that (bevyengine/bevy#26509). `vendor/bevy_sprite_render` carries Bevy's
+fix.
+
+With that fix, in songs on the same PC (RTX 4050, `ci-release`, botplay, 120 FPS cap, median of 4 runs;
+CPU is % of one core, VRAM is the increase in the memory the GPU reports as used):
+
+| | Song | CPU | Private working set | Commit charge | VRAM |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| Vulkan | `bopeebo` | 143 % | 326 MiB | 975 MiB | 564 MiB |
+| Vulkan, `HEAVEN_WGPU_MEMORY_HINTS=memory` | `bopeebo` | 145 % | 333 MiB | 750 MiB | 332 MiB |
+| `--dx12` | `bopeebo` | 163 % | 265 MiB | 808 MiB | 467 MiB |
+| `--dx12`, `HEAVEN_WGPU_MEMORY_HINTS=memory` | `bopeebo` | 162 % | 249 MiB | 595 MiB | 267 MiB |
+| Vulkan | `stress` | 150 % | 334 MiB | 1302 MiB | 884 MiB |
+| Vulkan, `HEAVEN_WGPU_MEMORY_HINTS=memory` | `stress` | 149 % | 335 MiB | 1001 MiB | 588 MiB |
+| `--dx12` | `stress` | 171 % | 427 MiB | 1225 MiB | 723 MiB |
+| `--dx12`, `HEAVEN_WGPU_MEMORY_HINTS=memory` | `stress` | 172 % | 283 MiB | 885 MiB | 523 MiB |
+
+All four hold 120 FPS. Without a cap, `stress` runs at 298 FPS on Vulkan (301 with the memory hint) and
+258 on DirectX 12 (257).
+
+`memory` is the default on Windows since then. Before that change it was compared with `performance`
+on Vulkan, on both GPUs of that PC:
+
+- Eight song changes through Freeplay (3 runs per mode and GPU, one `performance` run on the Radeon
+  discarded): loading takes 1.28 s with both, and the longest frame while loading is 107 against
+  104 ms on the RTX 4050 and 103 against 104 ms on the Radeon 760M. Memory does not grow more.
+- Radeon 760M at 120 FPS (7 runs per mode): same frame times and CPU use. It has no memory of its own,
+  so the saving is RAM: private working set 747 -> 518 MiB in `bopeebo` and 1075 -> 774 MiB in
+  `stress` (last 4 runs). One `memory` run of `stress` fell to 115 FPS while files were being edited on
+  the PC; it did not happen again in the 8 runs repeated on an idle PC.
 
 ## 2. Phases and completion status
 

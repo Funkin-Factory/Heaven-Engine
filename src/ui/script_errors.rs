@@ -91,7 +91,6 @@ pub(crate) fn spawn_script_error_overlay(
     asset_server: Res<AssetServer>,
     mods: Res<ModRegistry>,
 ) {
-    let layer = RenderLayers::layer(SCRIPT_ERROR_LAYER);
     let camera = commands
         .spawn((
             Camera2d,
@@ -101,7 +100,7 @@ pub(crate) fn spawn_script_error_overlay(
                 ..default()
             },
             Msaa::Off,
-            layer.clone(),
+            RenderLayers::layer(SCRIPT_ERROR_LAYER),
             ScriptErrorCamera,
         ))
         .id();
@@ -117,46 +116,58 @@ pub(crate) fn spawn_script_error_overlay(
     );
 
     commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(SCRIPT_ERROR_CORNER_PX),
-                top: Val::Px(SCRIPT_ERROR_CORNER_PX),
-                width: Val::Px(640.0),
-                max_width: Val::Percent(92.0),
-                max_height: Val::Percent(70.0),
-                padding: UiRect::all(Val::Px(8.0)),
-                border: UiRect::all(Val::Px(1.0)),
-                overflow: Overflow::scroll_y(),
-                display: Display::None,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.05, 0.03, 0.0, 0.88)),
-            BorderColor::all(color),
-            UiTargetCamera(camera),
-            layer,
-            ScriptErrorPanel,
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    ..default()
-                },
-                Text::new(""),
-                TextFont {
-                    font: font.into(),
-                    font_size: FontSize::Px(SCRIPT_ERROR_FONT_SIZE),
-                    ..default()
-                },
-                TextColor(color),
-                TextLayout {
-                    linebreak: LineBreak::AnyCharacter,
-                    ..default()
-                },
-                ScriptErrorBody,
-            ));
-        });
+        .spawn((corner_panel(camera, color), ScriptErrorPanel))
+        .with_child((
+            corner_panel_text(font, color, LineBreak::AnyCharacter),
+            ScriptErrorBody,
+        ));
+}
+
+/// Hidden panel in the top-left corner, for `camera` (the [`ScriptErrorCamera`]).
+pub(crate) fn corner_panel(camera: Entity, color: Color) -> impl Bundle {
+    (
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(SCRIPT_ERROR_CORNER_PX),
+            top: Val::Px(SCRIPT_ERROR_CORNER_PX),
+            width: Val::Px(640.0),
+            max_width: Val::Percent(92.0),
+            max_height: Val::Percent(70.0),
+            padding: UiRect::all(Val::Px(8.0)),
+            border: UiRect::all(Val::Px(1.0)),
+            overflow: Overflow::scroll_y(),
+            display: Display::None,
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.05, 0.03, 0.0, 0.88)),
+        BorderColor::all(color),
+        UiTargetCamera(camera),
+        RenderLayers::layer(SCRIPT_ERROR_LAYER),
+    )
+}
+
+pub(crate) fn corner_panel_text(
+    font: Handle<Font>,
+    color: Color,
+    linebreak: LineBreak,
+) -> impl Bundle {
+    (
+        Node {
+            width: Val::Percent(100.0),
+            ..default()
+        },
+        Text::new(""),
+        TextFont {
+            font: font.into(),
+            font_size: FontSize::Px(SCRIPT_ERROR_FONT_SIZE),
+            ..default()
+        },
+        TextColor(color),
+        TextLayout {
+            linebreak,
+            ..default()
+        },
+    )
 }
 
 /// Top of the error panel in logical pixels: below the performance overlay when it is shown
