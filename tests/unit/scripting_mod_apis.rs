@@ -14,12 +14,7 @@ use super::scripting_runtime_apis::run_create;
 
 /// Runs `code`'s create hook and returns the runtime error messages it produced.
 fn create_errors(ext: &str, code: &str) -> Vec<String> {
-    let dir = std::env::temp_dir().join(format!(
-        "heaven-mod-apis-{ext}-{}-{}",
-        std::process::id(),
-        code.len()
-    ));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = super::temp_path::unique_temp_path(&format!("mod-apis-{ext}"));
     fs::create_dir_all(&dir).expect("temp dir");
     let mods = ModRegistry::discover(dir.clone(), dir.join("mods-missing"));
     let mut host = ScriptHost::with_registry(mods.clone());

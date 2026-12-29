@@ -11,9 +11,7 @@ use crate::scripting::{ScriptHost, ScriptSource};
 /// Runs the `create` hook of `code`; returns the cutscene commands, the `log` lines and the
 /// runtime errors.
 fn run(ext: &str, code: &str) -> (Vec<ScriptCommand>, Vec<String>, Vec<String>) {
-    let dir =
-        std::env::temp_dir().join(format!("heaven-cutscene-api-{ext}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = super::temp_path::unique_temp_path(&format!("cutscene-api-{ext}"));
     fs::create_dir_all(&dir).expect("temp dir");
     let mods = ModRegistry::discover(dir.clone(), dir.join("mods-missing"));
     let mut host = ScriptHost::with_registry(mods.clone());

@@ -169,8 +169,7 @@ fn scripts_cannot_use_new_difficulty_ids_in_rhai_and_lua() {
 }
 
 fn run_create(ext: &str, code: &str) -> (Vec<String>, Vec<ScriptCommand>) {
-    let dir = std::env::temp_dir().join(format!("heaven-diff-api-{ext}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = super::temp_path::unique_temp_path(&format!("diff-api-{ext}"));
     fs::create_dir_all(&dir).unwrap();
     let mods = ModRegistry::discover(dir.clone(), dir.join("mods-missing"));
     let mut host = ScriptHost::with_registry(mods.clone());

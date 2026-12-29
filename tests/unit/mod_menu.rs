@@ -14,8 +14,7 @@ struct Mods {
 impl Mods {
     /// Mods as `(folder and id, rest of the manifest)`.
     fn new(name: &str, mods: &[(&str, &str)]) -> Self {
-        let base = std::env::temp_dir().join(format!("heaven-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = super::temp_path::unique_temp_path(name);
         fs::create_dir_all(base.join("assets")).unwrap();
         fs::create_dir_all(base.join("mods")).unwrap();
         let made = Self { base };

@@ -49,12 +49,7 @@ fn decode_rgba(rel: &str) -> Image {
 }
 
 fn temp_cache_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "heaven-texture-cache-test-{tag}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
+    super::temp_path::unique_temp_path(&format!("texture-cache-{tag}"))
 }
 
 fn bc3_decode(data: &[u8], w: u32, h: u32) -> Vec<u8> {

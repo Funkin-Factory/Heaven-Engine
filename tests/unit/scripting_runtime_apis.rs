@@ -20,8 +20,7 @@ use crate::scripting::{ScriptHost, ScriptSource, TweenTarget};
 use crate::ui::menu_scripts::{MenuFrame, MenuScriptLook, run_menu_hooks};
 
 fn temp_registry(tag: &str) -> (PathBuf, ModRegistry) {
-    let dir = std::env::temp_dir().join(format!("heaven-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = super::temp_path::unique_temp_path(tag);
     fs::create_dir_all(&dir).unwrap();
     let mods = ModRegistry::discover(dir.clone(), dir.join("mods-missing"));
     (dir, mods)

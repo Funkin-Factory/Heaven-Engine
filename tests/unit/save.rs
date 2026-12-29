@@ -8,8 +8,7 @@ use crate::play::plugin::save_results::apply_play_results;
 use crate::ui::freeplay_menu::freeplay_score_lines;
 
 fn temp_save_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("heaven_save_{name}_{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = super::temp_path::unique_temp_path(&format!("save-{name}"));
     fs::create_dir_all(&dir).unwrap();
     dir
 }

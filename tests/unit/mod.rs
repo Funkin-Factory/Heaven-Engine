@@ -85,6 +85,7 @@ mod stage_blend_post;
 mod strumline;
 mod subtitles;
 mod sustain_trail;
+mod temp_path;
 mod text_outline;
 mod texture_memory;
 mod vendored_crates;

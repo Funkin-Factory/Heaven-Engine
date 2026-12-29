@@ -282,8 +282,7 @@ fn skips_need_a_skippable_cutscene_and_can_be_canceled() {
 }
 
 fn temp_mods(tag: &str, files: &[(&str, serde_json::Value)]) -> (PathBuf, ModRegistry) {
-    let dir = std::env::temp_dir().join(format!("heaven-cutscene-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = super::temp_path::unique_temp_path(&format!("cutscene-{tag}"));
     let cut_dir = dir.join("gameplay/cutscenes");
     fs::create_dir_all(&cut_dir).expect("temp dir");
     for (name, value) in files {

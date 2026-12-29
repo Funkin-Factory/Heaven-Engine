@@ -824,7 +824,7 @@ fn replays_can_reseed_the_script_rng_and_fingerprint_loaded_scripts() {
 
 /// Loads one inline script and returns the host plus what is needed to dispatch hooks to it.
 fn inline_host(name: &str, ext: &str, code: &str) -> (ScriptHost, ModRegistry, ModStore) {
-    let dir = std::env::temp_dir().join(format!("heaven-{name}-{ext}-{}", std::process::id()));
+    let dir = super::temp_path::unique_temp_path(&format!("{name}-{ext}"));
     let mods = ModRegistry::discover(dir.clone(), dir.join("mods-missing"));
     let mut host = ScriptHost::with_registry(mods.clone());
     host.load_source(

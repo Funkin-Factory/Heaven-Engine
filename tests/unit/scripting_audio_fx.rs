@@ -15,8 +15,7 @@ use crate::scripting::{AudioFxCommand, AudioTarget, ScriptHost, ScriptSource};
 use crate::utils::easing::EaseKind;
 
 fn temp_registry(tag: &str) -> (PathBuf, ModRegistry) {
-    let dir = std::env::temp_dir().join(format!("heaven-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = super::temp_path::unique_temp_path(tag);
     fs::create_dir_all(&dir).expect("temp dir");
     let mods = ModRegistry::discover(dir.clone(), dir.join("mods-missing"));
     (dir, mods)
