@@ -170,13 +170,12 @@ fn start_game(mut flags: LaunchFlags) {
     let hot_reload = play::hot_reload::HotReloadConfig {
         enabled: flags.hot_reload_enabled(),
     };
+    if started_from_cli {
+        ui::window_title::use_command_line_song_title();
+    }
     run_window(
         WindowConfig {
-            title: if started_from_cli {
-                "Heaven Engine - PlayState".to_string()
-            } else {
-                "Heaven Engine - Friday Night Funkin'".to_string()
-            },
+            title: ui::window_title::engine_title().to_string(),
             vsync,
             present_mode,
             fullscreen,
@@ -198,6 +197,7 @@ fn start_game(mut flags: LaunchFlags) {
                 .add_plugins(ui::results::ResultsPlugin)
                 .add_plugins(core::preferences::DeviceCapabilitiesPlugin)
                 .add_plugins(core::discord_rpc::DiscordRpcPlugin)
+                .add_plugins(ui::window_title::WindowTitlePlugin)
                 .add_plugins((
                     AnimationsPlugin,
                     AlphabetPlugin,

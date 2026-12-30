@@ -613,6 +613,7 @@ impl ScriptHost {
         if let Some(scores) = &self.save_scores {
             ctx.save_scores = Arc::clone(scores);
         }
+        ctx.title_bar = crate::ui::title_bar::current_title_bar();
         ctx
     }
 

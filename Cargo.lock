@@ -3036,6 +3036,7 @@ dependencies = [
  "mlua",
  "naga",
  "opus-pure",
+ "raw-window-handle",
  "rhai",
  "rustfft",
  "serde",
@@ -3046,6 +3047,7 @@ dependencies = [
  "wasmi",
  "wat",
  "wgpu",
+ "windows",
 ]
 
 [[package]]

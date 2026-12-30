@@ -227,6 +227,48 @@ fn api_clear_discord_presence(
     Ok(ScriptValue::Null)
 }
 
+fn api_window_title(ctx: &mut ScriptContext, _: &[ScriptValue]) -> Result<ScriptValue, String> {
+    let title = ctx.snapshot.window_title.as_deref();
+    Ok(ScriptValue::String(
+        title
+            .unwrap_or(crate::ui::window_title::engine_title())
+            .to_string(),
+    ))
+}
+
+fn change_window_title(ctx: &mut ScriptContext, title: Option<String>) {
+    ctx.snapshot.window_title.clone_from(&title);
+    ctx.commands.push(ScriptCommand::SetWindowTitle(title));
+}
+
+fn api_set_window_title(
+    ctx: &mut ScriptContext,
+    args: &[ScriptValue],
+) -> Result<ScriptValue, String> {
+    let title = crate::ui::window_title::title_from_script(arg_str(args, 0)?);
+    change_window_title(ctx, title);
+    Ok(ScriptValue::Null)
+}
+
+fn api_clear_window_title(
+    ctx: &mut ScriptContext,
+    _: &[ScriptValue],
+) -> Result<ScriptValue, String> {
+    change_window_title(ctx, None);
+    Ok(ScriptValue::Null)
+}
+
+fn api_window_title_columns(
+    ctx: &mut ScriptContext,
+    args: &[ScriptValue],
+) -> Result<ScriptValue, String> {
+    let text = arg_str(args, 0)?;
+    crate::ui::title_bar::check_columns_text(text)?;
+    Ok(ctx.title_bar.as_ref().map_or(ScriptValue::Null, |bar| {
+        ScriptValue::Int(bar.columns(text) as i64)
+    }))
+}
+
 fn api_set_freeplay_locked(
     ctx: &mut ScriptContext,
     args: &[ScriptValue],
@@ -595,6 +637,10 @@ pub fn api_entries() -> Vec<ScriptApiEntry> {
             &[0],
             api_clear_discord_presence,
         ),
+        ScriptApiEntry::new(&["window_title"], &[0], api_window_title),
+        ScriptApiEntry::new(&["set_window_title"], &[1], api_set_window_title),
+        ScriptApiEntry::new(&["clear_window_title"], &[0], api_clear_window_title),
+        ScriptApiEntry::new(&["window_title_columns"], &[1], api_window_title_columns),
         ScriptApiEntry::new(&["set_freeplay_locked"], &[2], api_set_freeplay_locked),
         ScriptApiEntry::new(&["set_freeplay_order"], &[2], api_set_freeplay_order),
         ScriptApiEntry::new(&["set_story_level_order"], &[2], api_set_story_level_order),

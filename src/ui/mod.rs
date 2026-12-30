@@ -26,8 +26,10 @@ pub mod stickers;
 pub mod story_menu;
 pub mod text_outline;
 pub mod title;
+pub mod title_bar;
 pub mod trail;
 pub mod tween;
+pub mod window_title;
 
 pub use loading::{
     LoadingOverlayCamera, LoadingScreenConfig, LoadingScreenPlugin, LoadingScreenState,

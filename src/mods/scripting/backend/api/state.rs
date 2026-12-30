@@ -132,6 +132,8 @@ pub struct ScriptStateSnapshot {
     pub story_difficulty: String,
     pub story_variation: String,
     pub watermark_text: [String; 2],
+    /// Window title a script set; `None` for the engine's own.
+    pub window_title: Option<String>,
     pub char_positions: BTreeMap<String, [f32; 2]>,
     pub char_top_left: BTreeMap<String, [f32; 2]>,
     pub char_z: BTreeMap<String, f32>,
@@ -297,6 +299,7 @@ impl ScriptStateSnapshot {
             story_difficulty: String::new(),
             story_variation: String::new(),
             watermark_text: [String::new(), String::new()],
+            window_title: None,
             char_positions: BTreeMap::new(),
             char_top_left: BTreeMap::new(),
             char_z: BTreeMap::new(),

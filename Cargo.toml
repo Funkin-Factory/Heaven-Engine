@@ -65,6 +65,18 @@ wgpu = { version = "=30.0.2", default-features = false }
 # the audio thread with fuel and memory limits (`core::audio::fx::wasm`).
 wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate", "stable", "auto-dispatch"] }
 
+# Room and font of the title bar (`ui::title_bar`): bindings to Windows and the window's handle
+# (MIT OR Apache-2.0). Bevy already builds both, at these versions.
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6.2"
+windows = { version = "0.62.2", default-features = false, features = [
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [dev-dependencies]
 # WebAssembly text to binary (MIT OR Apache-2.0, pure Rust): test effect modules only.
 wat = "1"

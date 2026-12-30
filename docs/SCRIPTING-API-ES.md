@@ -314,6 +314,7 @@ end
   - `set_discord_presence(details[, state, large_image, large_text, small_image, small_text])`
   - `clear_discord_presence()`
   - Consulta [docs/DISCORD-RPC.md](DISCORD-RPC.md) para usar `discord_app_id` en `mod.toml` y portadas de álbum.
+- **Título de la ventana (menús y gameplay):** `window_title()`, `set_window_title(texto)` (el `WindowUtil.setWindowTitle` de V-Slice) y `clear_window_title()`, ver más abajo.
 
 La marca de agua izquierda siempre empieza con el nombre, la versión y el aviso del motor. Lo que un script pone con `set_watermark_text` se muestra debajo como un párrafo aparte, así que nunca reemplaza ni se mezcla con el texto del motor. `watermark_text()` empieza con el nombre del motor hasta que un script lo reemplaza; al añadirle líneas (`watermark_text() + "\nMi mod"`) solo se ven las añadidas en el párrafo del mod, y varios mods pueden añadir las suyas.
 
@@ -325,6 +326,76 @@ function on_state_change_end(e)
         set_discord_presence("Explorando Mi Mod Genial", "Menú Principal")
     end
 end
+```
+
+### Título de la ventana
+
+`set_window_title(texto)` muestra cualquier texto en la barra de título de la ventana del juego, desde cualquier hook de un script de canción o de menú. `clear_window_title()` vuelve al del motor y `window_title()` devuelve el que está en uso, también si es el del motor. Puedes cambiarlo en cada frame: la ventana solo se actualiza cuando cambia el texto. Evita un texto distinto en cada frame, como el tiempo en milisegundos o la puntuación durante una nota larga: cada cambio tardó unos 0,5 ms en Windows, y con `on_beat` suele bastar.
+
+- **Texto:** una línea de 256 caracteres como máximo, en cualquier idioma y con emojis. Si es más largo se corta y termina en `…`; los saltos de línea, tabuladores y caracteres de control pasan a ser un espacio. Un texto vacío equivale a `clear_window_title()`.
+- **En una canción**, el título dura hasta que se sale de ella, se carga otra o se recargan los scripts. Al reiniciar vuelve lo que los scripts dejaron en `on_create` / `on_song_loaded`: el título del motor si no pusieron ninguno.
+- **En los menús**, se mantiene de una pantalla a otra hasta que un script lo cambie, y se oculta durante las canciones. Aplicar otra lista de mods en el menú de mods lo quita.
+- **Varios mods** comparten un único título: gana la última llamada, y `clear_window_title()` también quita el que puso otro mod. Para añadir algo al título actual, léelo una sola vez: si añades a `window_title()` en cada frame, no para de crecer.
+- En pantalla completa el título no se ve, salvo en la barra de tareas y al cambiar de ventana. El escritorio decide cuánto muestra de uno largo. En GNOME con Wayland la barra de título se dibuja solo con la fuente del sistema, así que los caracteres que le falten, como japonés o emojis, pueden verse ahí como cuadros.
+
+**Ejemplo (Rhai — canción y puntuación, un aviso durante un evento):**
+```rhai
+fn on_create() { this.warning = false; }
+
+fn on_beat(e) {
+    if !this.warning { set_window_title(song() + " | Puntos: " + score().to_int()); }
+}
+
+fn on_event(e) {
+    if e.name == "BossAttack" {
+        this.warning = true;
+        set_window_title("¡CUIDADO!");
+        after(2.0, "end_warning");
+    }
+}
+
+fn end_warning() { this.warning = false; }
+```
+
+**Ejemplo (Lua — un menú con título propio, añadido al del motor):**
+```lua
+local engine_title
+
+function on_state_change_end(e)
+    engine_title = engine_title or window_title()
+    if e.state == "freeplay" then
+        set_window_title(engine_title .. " | Mi Mod Genial: elige canción")
+    else
+        clear_window_title()
+    end
+end
+```
+
+`window_title_columns(caracter)` devuelve cuántas copias de un carácter caben ahora en la barra de título, para títulos que la llenan, como un carácter que la recorre. En el PC de otro jugador la ventana, su escala y la letra pueden ser otras, así que no pongas un número fijo.
+
+- **En Windows** se mide: los botones y la letra de la barra, con cualquier carácter. **En Linux** (X11 y Wayland) es una estimación baja a partir del ancho de la ventana, porque la barra la dibuja el escritorio y no dice cuánto sitio deja: cuenta con que sobre algo de espacio, y un escritorio con la letra muy grande aún podría cortar el título.
+- **En pantalla completa**, o en una ventana sin barra de título, devuelve `nil` en Lua y `()` en Rhai. En una ventana muy estrecha devuelve `0`.
+- **Deja un margen del 10 %** y **rellena con un solo carácter**: la letra no es de ancho fijo, así que 100 `W` ocupan casi cuatro veces más que 100 `i`. Los espacios al principio y al final de un título se quitan, así que no sirven de relleno.
+- **Consúltala en cada paso** en vez de guardar el número: el jugador puede redimensionar o maximizar la ventana. Es barata, porque solo se vuelve a calcular cuando cambia la ventana o el carácter.
+- Un texto de varios caracteres, como `"=-"` o un emoji compuesto, cuenta como una pieza: devuelve cuántas copias del texto entero caben. Un texto vacío, o con saltos de línea o caracteres de control, es un error del script.
+- Nunca devuelve más de lo que admite un título: 256 caracteres, o 254 en Windows, que no dibuja más (ahí un emoji cuenta como dos).
+
+**Ejemplo (Rhai — un carácter que recorre la barra de título):**
+```rhai
+fn on_create() { this.at = 0; }
+
+fn on_step(e) {
+    let fit = window_title_columns("=");
+    if fit == () { return; }        // pantalla completa: no hay barra
+    let cells = fit * 9 / 10;       // margen del 10 %
+    if cells < 2 { return; }
+    this.at = (this.at + 1) % cells;
+    let bar = "";
+    bar.pad(this.at, '=');
+    bar += ">";
+    bar.pad(cells, '=');
+    set_window_title(bar);
+}
 ```
 
 ---

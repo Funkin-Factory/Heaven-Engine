@@ -831,6 +831,8 @@ pub enum ScriptCommand {
         small_text: Option<String>,
     },
     ClearDiscordPresence,
+    /// Text of the window's title bar; `None` for the engine's own.
+    SetWindowTitle(Option<String>),
     // Camera post-process shaders
     SetCamShader {
         camera: String,

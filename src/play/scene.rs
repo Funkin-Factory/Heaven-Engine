@@ -149,6 +149,10 @@ pub struct PlayState {
     pub popup_skin: Option<String>,
     pub score_text: String,
     pub custom_score_text: Option<String>,
+    /// Window title a script set (`set_window_title`); `None` for the engine's own.
+    pub window_title: Option<String>,
+    /// `window_title` as the scripts left it on load, for retries.
+    pub loaded_window_title: Option<String>,
     pub hud_visible: bool,
     /// Per-element visibility (health bar, its background, score text, icons).
     pub hud_elements: crate::play::hud::elements::HudElementVisibility,
@@ -436,6 +440,8 @@ impl PlayState {
             clear_none_label: String::new(),
             score_text: String::new(),
             custom_score_text: None,
+            window_title: None,
+            loaded_window_title: None,
             hud_visible: true,
             hud_elements: crate::play::hud::elements::HudElementVisibility::default(),
             hud_element_alpha: crate::play::hud::elements::HudElementAlpha::default(),
@@ -847,6 +853,7 @@ impl PlayState {
             event.triggered = false;
         }
         self.custom_score_text = None;
+        self.window_title.clone_from(&self.loaded_window_title);
         self.set_hud_visible(true, true);
         self.popups_visible = true;
         self.popup_offset = [0.0, 0.0];

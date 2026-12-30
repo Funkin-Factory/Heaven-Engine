@@ -119,6 +119,8 @@
 -- [hud] popup_style("classic" | "pulse" | #{mode, x, y, scale, duration, hide, combo_y, combo_spacing, ease}): Judgement popups: V-Slice falling popups, or one popup at a fixed screen point that pulses and hides
 -- [notes] strum_bop(side, amount[, every_beats, duration_beats, ease]) / holds_behind(side, behind): Receptor beat bop (amount 0.05 = +5%; 0 turns it off; ease = curve name, default quadOut) and hold notes drawn under the receptors
 -- [system] set_discord_presence(details[, state, large_image, large_text, small_image, small_text]) / clear_discord_presence(): Override or restore Discord Rich Presence from menu or gameplay scripts
+-- [system] window_title() / set_window_title(text) / clear_window_title(): Read or change the text of the game window's title bar, in songs and menus (one line, 256 characters at most); clear_window_title() or an empty text restores the engine's own, and so does leaving the song
+-- [system] window_title_columns(char): How many copies of a character fit now in the window's title bar: measured on Windows, a low estimate on Linux; nil/() in fullscreen
 -- [shader] set_cam_shader(cam, path) / set_cam_shader_val(cam, key, v) / set_cam_shader_vec(cam, key, x, y[, z, w]) / clear_cam_shader([cam]): Fullscreen WGSL/WESL or OpenFL GLSL (.frag) post-process shaders on game, hud, overlay, or named sub-cameras
 -- [camera] create_cam(id, x, y, w, h[, zoom, layer, order]) / set_cam_viewport(id, x, y, w, h) / set_cam_pos_id(id, x, y) / set_cam_zoom_id(id, zoom) / set_cam_angle_id(id, deg) / destroy_cam(id): Dynamic secondary / picture-in-picture cameras with logical 1280x720 viewports
 -- [character] set_atlas_symbol_frame(target, symbol, frame): Override the displayed frame of a named symbol inside a character's Adobe Animate atlas (frame < 0 clears)
@@ -522,6 +524,10 @@ function clear_shader(arg1) end
 --- Ordered grade and clear-type rules (first match wins; `none` before the first judged note); grades replace the score-line rank (`set_grades([#{name, accuracy, clear}, ...][, none]) / set_clear_types([#{name, only, max_breaks}, ...][, none]) / grade() / clear_type()`)
 ---@return any
 function clear_type() end
+
+--- Read or change the text of the game window's title bar, in songs and menus (one line, 256 characters at most); clear_window_title() or an empty text restores the engine's own, and so does leaving the song (`window_title() / set_window_title(text) / clear_window_title()`)
+---@return any
+function clear_window_title() end
 
 --- Rating counters and accuracy (`combo() / sicks() / goods() / bads() / shits() / misses() / acc() / rank()`)
 ---@return any
@@ -2377,6 +2383,11 @@ function set_watermark_text(arg1, arg2) end
 ---@return any
 function set_wiggle(arg1, arg2, arg3, arg4, arg5) end
 
+--- Read or change the text of the game window's title bar, in songs and menus (one line, 256 characters at most); clear_window_title() or an empty text restores the engine's own, and so does leaving the song (`window_title() / set_window_title(text) / clear_window_title()`)
+---@param arg1 any
+---@return any
+function set_window_title(arg1) end
+
 --- Camera zoom, pan, follow target, target offset and reset (`cam_zoom() / set_zoom(z) / zoom(z, s, ease) / pan_cam(x, y, s, ease) / cam_follow() / set_cam_follow(x, y) / cam_target_offset() / set_cam_target_offset(x, y) / reset_cam()`)
 ---@param arg1 any
 ---@return any
@@ -2838,6 +2849,15 @@ function warn(arg1) end
 ---@param arg1? any
 ---@return any
 function watermark_text(arg1) end
+
+--- Read or change the text of the game window's title bar, in songs and menus (one line, 256 characters at most); clear_window_title() or an empty text restores the engine's own, and so does leaving the song (`window_title() / set_window_title(text) / clear_window_title()`)
+---@return any
+function window_title() end
+
+--- How many copies of a character fit now in the window's title bar: measured on Windows, a low estimate on Linux; nil/() in fullscreen (`window_title_columns(char)`)
+---@param arg1 any
+---@return any
+function window_title_columns(arg1) end
 
 --- Camera zoom, pan, follow target, target offset and reset (`cam_zoom() / set_zoom(z) / zoom(z, s, ease) / pan_cam(x, y, s, ease) / cam_follow() / set_cam_follow(x, y) / cam_target_offset() / set_cam_target_offset(x, y) / reset_cam()`)
 ---@param arg1 any

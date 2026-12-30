@@ -337,6 +337,18 @@ pub const SCRIPT_API_CATALOG: &[ScriptApiDoc] = &[
         summary: "Override or restore Discord Rich Presence from menu or gameplay scripts",
     },
     ScriptApiDoc {
+        name: "window_title",
+        signature: "window_title() / set_window_title(text) / clear_window_title()",
+        category: "system",
+        summary: "Read or change the text of the game window's title bar, in songs and menus (one line, 256 characters at most); clear_window_title() or an empty text restores the engine's own, and so does leaving the song",
+    },
+    ScriptApiDoc {
+        name: "window_title_columns",
+        signature: "window_title_columns(char)",
+        category: "system",
+        summary: "How many copies of a character fit now in the window's title bar: measured on Windows, a low estimate on Linux; nil/() in fullscreen",
+    },
+    ScriptApiDoc {
         name: "cam_shader",
         signature: "set_cam_shader(cam, path) / set_cam_shader_val(cam, key, v) / set_cam_shader_vec(cam, key, x, y[, z, w]) / clear_cam_shader([cam])",
         category: "shader",

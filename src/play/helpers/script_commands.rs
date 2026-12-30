@@ -206,6 +206,10 @@ impl PlayState {
                 self.update_score_text();
                 true
             }
+            ScriptCommand::SetWindowTitle(title) => {
+                self.window_title.clone_from(title);
+                true
+            }
             ScriptCommand::SetHudVisible(vis) => {
                 self.set_hud_visible(*vis, false);
                 true

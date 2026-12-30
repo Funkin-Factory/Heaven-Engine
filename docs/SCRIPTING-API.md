@@ -314,6 +314,7 @@ end
   - `set_discord_presence(details[, state, large_image, large_text, small_image, small_text])`
   - `clear_discord_presence()`
   - See [docs/DISCORD-RPC.md](DISCORD-RPC.md) for `mod.toml` `discord_app_id` and album covers.
+- **Window title (menus & gameplay):** `window_title()`, `set_window_title(text)` (V-Slice's `WindowUtil.setWindowTitle`) and `clear_window_title()`, see below.
 
 The left watermark always starts with the engine's name, version and notice. What a script sets with `set_watermark_text` is shown under them as a separate paragraph, so it never replaces or mixes with the engine's text. `watermark_text()` starts with the engine name until a script replaces it; adding lines to it (`watermark_text() + "\nMy mod"`) shows only the added lines in the mod paragraph and lets several mods add theirs.
 
@@ -325,6 +326,76 @@ function on_state_change_end(e)
         set_discord_presence("Browsing My Cool Mod", "Main Menu")
     end
 end
+```
+
+### Window title
+
+`set_window_title(text)` shows any text in the title bar of the game window, from any hook of a song or menu script. `clear_window_title()` restores the engine's own and `window_title()` returns the one in use, the engine's included. You can set it every frame: the window is only updated when the text changes. Avoid a text that is different in every frame, such as the time in milliseconds or the score during a hold note: each change took about 0.5 ms on Windows, and `on_beat` is usually often enough.
+
+- **Text:** one line of 256 characters at most, in any language, emojis included. A longer text is cut and ends in `…`; line breaks, tabs and control characters become a space. An empty text is the same as `clear_window_title()`.
+- **In a song**, the title lasts until the song is left or another one loads, or the scripts are reloaded. A restart brings back what the scripts left in `on_create` / `on_song_loaded`: the engine's title if they did not set one.
+- **In the menus**, it stays from one screen to the next until a script changes it, and is hidden during songs. Applying a new list of mods in the mod menu removes it.
+- **Several mods** share one title: the last call wins, and `clear_window_title()` also removes what another mod set. To add to the current title, read it once: adding to `window_title()` in every frame makes it grow.
+- The title is not visible in fullscreen, except in the taskbar and when switching windows. The desktop decides how much of a long one it shows. On GNOME with Wayland the title bar is drawn with the system font alone, so characters it lacks, such as Japanese or emojis, may appear as boxes there.
+
+**Example (Rhai — song and score, a warning during an event):**
+```rhai
+fn on_create() { this.warning = false; }
+
+fn on_beat(e) {
+    if !this.warning { set_window_title(song() + " | Score: " + score().to_int()); }
+}
+
+fn on_event(e) {
+    if e.name == "BossAttack" {
+        this.warning = true;
+        set_window_title("WATCH OUT!");
+        after(2.0, "end_warning");
+    }
+}
+
+fn end_warning() { this.warning = false; }
+```
+
+**Example (Lua — a menu with its own title, added to the engine's):**
+```lua
+local engine_title
+
+function on_state_change_end(e)
+    engine_title = engine_title or window_title()
+    if e.state == "freeplay" then
+        set_window_title(engine_title .. " | My Cool Mod: pick a song")
+    else
+        clear_window_title()
+    end
+end
+```
+
+`window_title_columns(char)` returns how many copies of a character fit in the title bar now, for titles that fill it, such as a character that crosses it. On another player's computer the window, its scale and the font may be others, so do not write a fixed number.
+
+- **On Windows** it is measured: the buttons and the font of the bar, for any character. **On Linux** (X11 and Wayland) it is a low estimate from the width of the window, because the desktop draws the bar and does not say how much room it leaves: expect some space to be left over, and a desktop with a very large font may still cut the title.
+- **In fullscreen**, or in a window without a title bar, it returns `nil` in Lua and `()` in Rhai. In a very narrow window it returns `0`.
+- **Leave a margin of 10 %**, and **fill with a single character**: the font is not monospaced, so 100 `W` take almost four times as much as 100 `i`. The spaces at the start and end of a title are removed, so they do not work as filling.
+- **Ask in every step** instead of keeping the number: the player can resize or maximize the window. It is cheap, because it is only calculated again when the window or the character changes.
+- A text of several characters, such as `"=-"` or an emoji made of several, counts as one piece: it returns how many copies of the whole text fit. An empty text, or one with line breaks or control characters, is a script error.
+- It never returns more than a title can have: 256 characters, or 254 on Windows, which draws no more (an emoji counts as two there).
+
+**Example (Rhai — a character that crosses the title bar):**
+```rhai
+fn on_create() { this.at = 0; }
+
+fn on_step(e) {
+    let fit = window_title_columns("=");
+    if fit == () { return; }        // fullscreen: there is no title bar
+    let cells = fit * 9 / 10;       // 10 % of margin
+    if cells < 2 { return; }
+    this.at = (this.at + 1) % cells;
+    let bar = "";
+    bar.pad(this.at, '=');
+    bar += ">";
+    bar.pad(cells, '=');
+    set_window_title(bar);
+}
 ```
 
 ---

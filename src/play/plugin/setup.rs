@@ -304,6 +304,8 @@ pub(crate) fn load_and_init_scripts(
     append_notekind_sidecar_scripts(mods, &note_kind_vec, &supported, &mut discovered);
     append_song_sidecar_scripts(mods, &state.chart, &supported, &mut discovered);
     script_host.load_discovered(&discovered);
+    // Set by the scripts that were loaded before.
+    state.window_title = None;
     for err in &script_host.compile_errors {
         warn!("Script compile error: {err}");
     }
@@ -377,5 +379,6 @@ pub(crate) fn load_and_init_scripts(
         mods,
         mod_store,
     ));
+    state.loaded_window_title.clone_from(&state.window_title);
     ecs_cmds
 }

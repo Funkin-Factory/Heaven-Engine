@@ -89,6 +89,8 @@ mod sustain_trail;
 mod temp_path;
 mod text_outline;
 mod texture_memory;
+mod title_bar;
 mod vendored_crates;
 mod vfs;
 mod video_sprite;
+mod window_title;

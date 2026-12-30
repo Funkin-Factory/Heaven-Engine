@@ -172,6 +172,7 @@ impl PlayState {
             story_difficulty: String::new(),
             story_variation: String::new(),
             watermark_text: [String::new(), String::new()],
+            window_title: self.window_title.clone(),
             char_positions: self.script_char_positions.clone(),
             char_top_left: self.script_char_top_left.clone(),
             char_z: self.script_char_z.clone(),

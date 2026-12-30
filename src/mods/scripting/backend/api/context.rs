@@ -4,6 +4,7 @@ use crate::core::preferences::UserPreferences;
 use crate::core::save::SavedScores;
 use crate::mods::{ModRegistry, ModStore};
 use crate::scripting::value::ScriptValue;
+use crate::ui::title_bar::TitleBar;
 use crate::utils::easing::EaseKind;
 
 use super::commands::ScriptCommand;
@@ -50,6 +51,8 @@ pub struct ScriptContext {
     pub preferences: UserPreferences,
     /// The player's saved scores, read-only (`song_beaten`, `level_beaten`).
     pub save_scores: Arc<SavedScores>,
+    /// `None` when the window has no title bar.
+    pub(crate) title_bar: Option<Arc<TitleBar>>,
     pub rng_state: u64,
 }
 
@@ -93,6 +96,7 @@ impl ScriptContext {
             store,
             preferences,
             save_scores: Arc::default(),
+            title_bar: None,
             rng_state: if rng_state == 0 {
                 0x9E37_79B9_7F4A_7C15
             } else {
@@ -119,6 +123,7 @@ impl ScriptContext {
             store: ModStore::default(),
             preferences: self.preferences.clone(),
             save_scores: Arc::clone(&self.save_scores),
+            title_bar: None,
             rng_state: self.rng_state,
         }
     }

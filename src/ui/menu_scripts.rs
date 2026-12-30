@@ -243,6 +243,8 @@ pub struct MenuScriptLook {
     pub story_level_overrides: HashMap<String, StoryLevelOverride>,
     /// Per-level selectable Story Mode variations keyed by lowercase level id.
     pub story_level_variations: HashMap<String, Vec<String>>,
+    /// Window title a menu script set (`set_window_title`); `None` for the engine's own.
+    pub window_title: Option<String>,
     /// A song a menu script asked to play (`load_song`), for the main menu to start.
     requested_launch: Option<ScriptSongLaunch>,
     /// Bumped on every change so screens know to refresh.
@@ -575,6 +577,11 @@ impl MenuScriptLook {
             ScriptCommand::SetStickerPack(id) => {
                 self.sticker_pack = (!id.is_empty()).then(|| id.clone());
             }
+            // Not part of any screen: nothing to rebuild.
+            ScriptCommand::SetWindowTitle(title) => {
+                self.window_title.clone_from(title);
+                return true;
+            }
             ScriptCommand::SetFreeplayLocked { song_id, locked } => {
                 self.set_freeplay_locked(song_id, *locked);
                 return true;
@@ -813,6 +820,7 @@ pub fn run_menu_hooks(
             look.watermark_text(false).to_string(),
             look.watermark_text(true).to_string(),
         ],
+        window_title: look.window_title.clone(),
         dt_s: frame.dt_s,
         ..ScriptStateSnapshot::default()
     };
@@ -990,6 +998,7 @@ fn freeplay_snapshot(look: &MenuScriptLook) -> ScriptStateSnapshot {
             look.watermark_text(false).to_string(),
             look.watermark_text(true).to_string(),
         ],
+        window_title: look.window_title.clone(),
         ..ScriptStateSnapshot::default()
     }
 }
@@ -1134,6 +1143,7 @@ pub(crate) fn tick_menu_scripts_system(
                 look.watermark_text(false).to_string(),
                 look.watermark_text(true).to_string(),
             ],
+            window_title: look.window_title.clone(),
             dt_s: f64::from(time.delta_secs().min(0.1)),
             ..ScriptStateSnapshot::default()
         };
