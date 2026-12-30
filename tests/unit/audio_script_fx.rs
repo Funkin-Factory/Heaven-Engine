@@ -102,9 +102,28 @@ fn ramp(from: usize, frames: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Runs `fx` over `frames` frames of the ramp in device-sized chunks, waiting between chunks
-/// like a device would, and returns the output.
-fn run_paced(fx: &mut dyn Effect, frames: usize) -> Vec<f32> {
+/// Longest wait for the worker thread. Only a stuck worker gets near it: on a busy computer the
+/// thread can go without running for far longer than a device period.
+const WORKER_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Waits until the worker has processed `blocks` blocks in total, or the script has failed (it
+/// processes none after that).
+fn wait_for_worker(status: &ScriptFxStatus, blocks: usize) {
+    let started = Instant::now();
+    while !status.failed() && status.processed_blocks() < blocks as u64 {
+        assert!(
+            started.elapsed() < WORKER_TIMEOUT,
+            "the worker processed {} of {blocks} blocks in {WORKER_TIMEOUT:?}",
+            status.processed_blocks()
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Runs `fx` over `frames` frames of the ramp in device-sized chunks and returns the output.
+/// Between chunks it waits for the worker instead of for a device period, so the result does not
+/// depend on how busy the computer is.
+fn run_in_step(fx: &mut dyn Effect, status: &ScriptFxStatus, frames: usize) -> Vec<f32> {
     let chunk = 512;
     let mut out = Vec::with_capacity(frames * 2);
     let mut at = 0;
@@ -114,7 +133,7 @@ fn run_paced(fx: &mut dyn Effect, frames: usize) -> Vec<f32> {
         fx.process(&mut buf, 2, RATE as f32);
         out.extend_from_slice(&buf);
         at += n;
-        std::thread::sleep(Duration::from_millis(4));
+        wait_for_worker(status, at / SCRIPT_BLOCK_FRAMES);
     }
     out
 }
@@ -128,7 +147,7 @@ fn a_script_effect_plays_its_blocks_after_a_fixed_latency() {
     assert!(latency as f32 >= RATE as f32 * 0.048);
 
     let frames = latency + 40 * SCRIPT_BLOCK_FRAMES;
-    let out = run_paced(&mut fx, frames);
+    let out = run_in_step(&mut fx, &status, frames);
     for n in 0..latency {
         assert_eq!(
             out[n * 2],
@@ -151,6 +170,7 @@ fn a_script_effect_plays_its_blocks_after_a_fixed_latency() {
     }
     assert!(wet > (frames - latency) / 2, "most blocks processed: {wet}");
     assert!(status.processed_blocks() > 0);
+    assert_eq!(status.late_blocks(), 0, "the worker was waited for");
     assert!(!status.failed());
 }
 
@@ -159,7 +179,7 @@ fn a_failing_script_plays_dry_with_the_same_latency_and_reports_once() {
     let (mut fx, status) = spawn(Box::new(FailsLater(0)), 1.0);
     let latency = fx.latency_frames();
     let frames = latency + 20 * SCRIPT_BLOCK_FRAMES;
-    let out = run_paced(&mut fx, frames);
+    let out = run_in_step(&mut fx, &status, frames);
     assert!(status.failed());
     assert_eq!(status.take_error().as_deref(), Some("boom"));
     assert_eq!(status.take_error(), None, "the error is taken once");
