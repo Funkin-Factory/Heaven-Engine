@@ -56,6 +56,7 @@ Solo define las funciones que necesites; el engine únicamente ejecuta los hooks
 | `on_menu_update(e)` | `e.dt`, `e.state` | Script global de menú: cada frame en un menú. |
 | `on_story_change(e)` | `e.level`, `e.difficulty` | Script global de menú: cambió la selección de Story Mode. |
 
+- **Lua:** un hook es una función global del script, se asigne como se asigne: `function on_beat(e)`, `on_beat = otra_funcion` o `_G["on_beat"] = …`, en cualquier momento; `on_beat = nil` lo quita. En los menús un script solo se ejecuta si su código nombra un hook de menú, así que escribe el nombre completo en vez de construirlo (`_G["on_" .. x]`). `on_create` no se ejecuta ahí: asigna los hooks de menú en el nivel superior o en otro hook de menú.
 - **Parámetros de nota:** `e.params` es un mapa con los parámetros V-Slice de la nota por nombre (`p: [{"n": "cg5Sing", "v": 1}]` en una nota V-Slice se lee como `e.params.cg5Sing`), o un mapa vacío. Una nota del chart cuyo `p` es esa lista toma el lado de `d` como en V-Slice (0-3 jugador, 4-7 oponente) en vez de `"pl"` / `"op"`. `notes()`, `add_note` y `on_note_spawn` también los llevan.
 - `emit(nombre)` / `emit(nombre, valor)` — dispara un hook personalizado (`fn <nombre>(e)` / `function <nombre>(e)`) en todos los scripts activos, cuando termina el hook que lo llama; `valor` llega como `e.value` (también `e.data`) y `nombre` como `e.name`.
 

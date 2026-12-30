@@ -179,8 +179,6 @@ impl ScriptBackend for LuaBackend {
             .create_registry_value(main_fn)
             .map_err(|err| compile_failure(&source.id, &file, &err))?;
 
-        let pre_init_fns = scan_top_level_lua_functions(&source.code);
-
         Ok(Box::new(LuaScriptInstance {
             lua,
             id: source.id,
@@ -191,7 +189,7 @@ impl ScriptBackend for LuaBackend {
             file_label: file,
             env_key: Some(env_key),
             chunk_key: Some(chunk_key),
-            defined_fns: pre_init_fns,
+            mentioned_names: scan_mentioned_lua_names(&source.code),
             initialized: false,
         }))
     }
@@ -261,39 +259,71 @@ fn display_script_file(mod_id: &str, rel: &str, had_path: bool) -> String {
     }
 }
 
-/// Lightweight pre-init scan for top-level `function name(...)` and `name = function(...)`
-/// declarations so `has_hook()` works accurately even before `Create` executes the chunk.
-/// Replaced with the exact ground-truth function table in `env` once the chunk executes.
-fn scan_top_level_lua_functions(code: &str) -> HashSet<String> {
+/// Names that appear in `code` outside comments, as an identifier or as a whole string
+/// (`_G["on_beat"]`). A script can define a hook in many ways (`function on_beat()`,
+/// `on_beat = other`), so before it runs any mention counts as a possible hook; a script that
+/// never names one is not run for it.
+fn scan_mentioned_lua_names(code: &str) -> HashSet<String> {
+    let is_name_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || !b.is_ascii();
+    let bytes = code.as_bytes();
     let mut names = HashSet::new();
-    for raw_line in code.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with("--") || line.starts_with("local ") {
-            continue;
+    let mut add = |text: Option<&str>| {
+        if let Some(name) = text.filter(|t| !t.is_empty() && t.bytes().all(is_name_byte))
+            && !names.contains(name)
+        {
+            names.insert(name.to_string());
         }
-        if let Some(rest) = line.strip_prefix("function ") {
-            let ident: String = rest
-                .trim_start()
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .collect();
-            if !ident.is_empty() && !rest.trim_start()[ident.len()..].starts_with(['.', ':']) {
-                names.insert(ident);
+    };
+    let mut pos = 0;
+    while let Some(&byte) = bytes.get(pos) {
+        let start = pos;
+        match byte {
+            b'-' if bytes.get(pos + 1) == Some(&b'-') => {
+                pos = match lua_long_bracket(code, start + 2) {
+                    Some((_, end)) => end,
+                    None => bytes[start..]
+                        .iter()
+                        .position(|&b| b == b'\n')
+                        .map_or(bytes.len(), |len| start + len),
+                };
             }
-        } else if let Some((lhs, rhs)) = line.split_once('=') {
-            let lhs_trimmed = lhs.trim();
-            let rhs_trimmed = rhs.trim_start();
-            if rhs_trimmed.starts_with("function")
-                && !lhs_trimmed.is_empty()
-                && lhs_trimmed
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
-            {
-                names.insert(lhs_trimmed.to_string());
+            b'"' | b'\'' => {
+                pos += 1;
+                while let Some(&b) = bytes.get(pos)
+                    && b != byte
+                {
+                    pos += if b == b'\\' { 2 } else { 1 };
+                }
+                add(code.get(start + 1..pos));
+                pos += 1;
             }
+            b'[' => match lua_long_bracket(code, start) {
+                Some((text, end)) => {
+                    add(Some(text));
+                    pos = end;
+                }
+                None => pos += 1,
+            },
+            _ if is_name_byte(byte) => {
+                while bytes.get(pos).is_some_and(|&b| is_name_byte(b)) {
+                    pos += 1;
+                }
+                add(code.get(start..pos));
+            }
+            _ => pos += 1,
         }
     }
     names
+}
+
+/// The text of the long bracket (`[[…]]`, `[=[…]=]`) that opens at `start`, and where it ends.
+fn lua_long_bracket(code: &str, start: usize) -> Option<(&str, usize)> {
+    let rest = code.get(start..)?.strip_prefix('[')?;
+    let level = rest.bytes().take_while(|&b| b == b'=').count();
+    let body = rest.get(level..)?.strip_prefix('[')?;
+    let close = format!("]{}]", "=".repeat(level));
+    let (text, _) = body.split_once(close.as_str())?;
+    Some((text, start + level + 2 + text.len() + close.len()))
 }
 
 fn parse_lua_error(err: &mlua::Error, default_file: &str) -> (ScriptLoc, String) {
@@ -401,7 +431,8 @@ pub struct LuaScriptInstance {
     file_label: String,
     env_key: Option<RegistryKey>,
     chunk_key: Option<RegistryKey>,
-    defined_fns: HashSet<String>,
+    /// Names the source mentions, which stand for its functions until it runs; empty after.
+    mentioned_names: HashSet<String>,
     initialized: bool,
 }
 
@@ -425,19 +456,25 @@ impl LuaScriptInstance {
         self.lua.registry_value(key)
     }
 
-    fn refresh_defined_fns(&mut self) {
-        self.defined_fns.clear();
-        let Ok(env) = self.env_table() else {
-            return;
-        };
-        for pair in env.pairs::<Value, Value>() {
-            let Ok((Value::String(name), Value::Function(_))) = pair else {
-                continue;
-            };
-            let fn_name = name.to_string_lossy();
-            if fn_name != "require" {
-                self.defined_fns.insert(fn_name);
-            }
+    /// The global function `name` of the script, as it is now: scripts can assign and remove
+    /// their hooks while they run.
+    fn global_fn(&self, name: &str) -> mlua::Result<Option<Function>> {
+        // The engine's own `require` is not one of the script's functions.
+        if name == "require" {
+            return Ok(None);
+        }
+        match self.env_table()?.raw_get(name)? {
+            Value::Function(func) => Ok(Some(func)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Whether the script defines `name`. Before it runs, whether it could.
+    fn may_define_fn(&self, name: &str) -> bool {
+        if self.initialized {
+            matches!(self.global_fn(name), Ok(Some(_)))
+        } else {
+            self.mentioned_names.contains(name)
         }
     }
 
@@ -446,6 +483,7 @@ impl LuaScriptInstance {
             return Ok(());
         }
         self.initialized = true;
+        self.mentioned_names = HashSet::new();
         ctx.current_script_id = self.id.clone();
         ctx.current_mod_id = self.mod_id.clone();
 
@@ -463,14 +501,7 @@ impl LuaScriptInstance {
         let owned_ctx = std::mem::replace(ctx, placeholder);
         let (returned_ctx, res) = with_tls_context(owned_ctx, || main_fn.call::<()>(()));
         *ctx = returned_ctx;
-        res.map_err(|err| runtime_failure(&self.id, &self.file_label, "top-level", &err))?;
-        self.refresh_defined_fns();
-        Ok(())
-    }
-
-    fn resolve_hook_target(&self, hook: &HookKind) -> Option<String> {
-        let name = hook.canonical_name();
-        self.defined_fns.contains(name).then(|| name.to_string())
+        res.map_err(|err| runtime_failure(&self.id, &self.file_label, "top-level", &err))
     }
 }
 
@@ -500,7 +531,7 @@ impl ScriptInstance for LuaScriptInstance {
     }
 
     fn has_hook(&self, hook: &HookKind) -> bool {
-        self.resolve_hook_target(hook).is_some()
+        self.may_define_fn(hook.canonical_name())
     }
 
     fn call_hook(
@@ -509,22 +540,18 @@ impl ScriptInstance for LuaScriptInstance {
         event: &mut ScriptEvent,
         ctx: &mut ScriptContext,
     ) -> Result<ScriptValue, ScriptError> {
-        if matches!(hook, HookKind::Create) {
-            self.ensure_initialized(ctx)?;
-        }
-
-        let Some(fn_name) = self.resolve_hook_target(hook) else {
+        let fn_name = hook.canonical_name();
+        if !self.initialized
+            && !matches!(hook, HookKind::Create)
+            && !self.mentioned_names.contains(fn_name)
+        {
             return Ok(ScriptValue::Null);
-        };
+        }
         self.ensure_initialized(ctx)?;
-
-        let env = self
-            .env_table()
-            .map_err(|err| runtime_failure(&self.id, &self.file_label, &fn_name, &err))?;
-        let func: Value = env
-            .raw_get(fn_name.as_str())
-            .map_err(|err| runtime_failure(&self.id, &self.file_label, &fn_name, &err))?;
-        let Value::Function(func) = func else {
+        let Some(func) = self
+            .global_fn(fn_name)
+            .map_err(|err| runtime_failure(&self.id, &self.file_label, fn_name, &err))?
+        else {
             return Ok(ScriptValue::Null);
         };
 
@@ -534,7 +561,7 @@ impl ScriptInstance for LuaScriptInstance {
         let shared_event = LuaEvent::from_event(event.clone());
         let ev_tbl = shared_event
             .to_lua_table(&self.lua)
-            .map_err(|err| runtime_failure(&self.id, &self.file_label, &fn_name, &err))?;
+            .map_err(|err| runtime_failure(&self.id, &self.file_label, fn_name, &err))?;
 
         let _budget = lua_budget::enter(&self.lua);
         let placeholder = ctx.empty_placeholder();
@@ -545,7 +572,7 @@ impl ScriptInstance for LuaScriptInstance {
 
         match call_res {
             Ok(val) => Ok(script_value_from_lua(&val)),
-            Err(err) => Err(runtime_failure(&self.id, &self.file_label, &fn_name, &err)),
+            Err(err) => Err(runtime_failure(&self.id, &self.file_label, fn_name, &err)),
         }
     }
 
@@ -555,21 +582,14 @@ impl ScriptInstance for LuaScriptInstance {
         args: &[ScriptValue],
         ctx: &mut ScriptContext,
     ) -> Result<ScriptValue, ScriptError> {
-        if !self.initialized && !self.defined_fns.contains(fn_name) {
+        if !self.initialized && !self.mentioned_names.contains(fn_name) {
             return Ok(ScriptValue::Null);
         }
         self.ensure_initialized(ctx)?;
-        if !self.defined_fns.contains(fn_name) {
-            return Ok(ScriptValue::Null);
-        }
-
-        let env = self
-            .env_table()
-            .map_err(|err| runtime_failure(&self.id, &self.file_label, fn_name, &err))?;
-        let func: Value = env
-            .raw_get(fn_name)
-            .map_err(|err| runtime_failure(&self.id, &self.file_label, fn_name, &err))?;
-        let Value::Function(func) = func else {
+        let Some(func) = self
+            .global_fn(fn_name)
+            .map_err(|err| runtime_failure(&self.id, &self.file_label, fn_name, &err))?
+        else {
             return Ok(ScriptValue::Null);
         };
 

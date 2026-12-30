@@ -1183,3 +1183,96 @@ fn vanilla_erect_and_nightmare_scripts_drain_health_and_slow_recovery() {
 
     let _ = fs::remove_dir_all(&store_dir);
 }
+
+/// Runs `on_menu_update` as the menus do: `on_create` is never dispatched there.
+fn menu_update_cancels(host: &mut ScriptHost, mods: &ModRegistry, store: &mut ModStore) -> bool {
+    if !host.has_hook_listeners(&HookKind::MenuUpdate) {
+        return false;
+    }
+    let mut ctx = host.make_context(ScriptStateSnapshot::empty_placeholder(), mods, store);
+    let mut update = ScriptEvent::new(HookKind::MenuUpdate);
+    host.dispatch(&HookKind::MenuUpdate, &mut update, &mut ctx);
+    update.canceled
+}
+
+#[test]
+fn lua_menu_hooks_work_however_they_are_assigned() {
+    let helper = "local function other(e) e.cancel() end\n";
+    for assignment in [
+        "function on_menu_update(e) e.cancel() end",
+        "on_menu_update = function(e) e.cancel() end",
+        "on_menu_update = other",
+        "local x = 1 on_menu_update = other",
+        "if true then on_menu_update = other end",
+        "on_menu_update, on_beat = other, other",
+        "on_menu_update =\n  other",
+        "_G.on_menu_update = other",
+        "_G[\"on_menu_update\"] = other",
+        "_G[ [[on_menu_update]] ] = other",
+        "local text = \"\\\"--\" on_menu_update = other",
+        "--[==[ ]] ]==] on_menu_update = other",
+    ] {
+        let code = format!("{helper}{assignment}");
+        let (mut host, mods, mut store) = inline_host("menu-assigned", "lua", &code);
+        assert!(
+            menu_update_cancels(&mut host, &mods, &mut store),
+            "{assignment}: {:?}",
+            host.runtime_errors
+        );
+    }
+}
+
+#[test]
+fn lua_scripts_without_menu_hooks_do_not_run_on_the_menus() {
+    for code in [
+        "function on_beat() end",
+        "-- on_menu_update = other",
+        "--[[\non_menu_update = other\n]]",
+        "local text = \"on_menu_update = other\"",
+        "on_menu_update_later = 1",
+    ] {
+        let code = format!("{code}\nerror(\"the script ran\")");
+        let (mut host, mods, mut store) = inline_host("menu-unused", "lua", &code);
+        assert!(!host.has_hook_listeners(&HookKind::MenuUpdate), "{code}");
+        assert!(!menu_update_cancels(&mut host, &mods, &mut store), "{code}");
+        assert!(
+            host.runtime_errors.is_empty(),
+            "{code}: {:?}",
+            host.runtime_errors
+        );
+    }
+}
+
+#[test]
+fn lua_song_hooks_can_be_assigned_and_removed_at_any_time() {
+    let code = r#"
+local function other(e) e.cancel() end
+on_beat = other
+function on_create()
+    on_step = other
+    after(0.1, "on_later")
+end
+function on_measure()
+    on_beat = nil
+    on_later = function() set_hp(1.5) end
+end
+"#;
+    let (mut host, mods, mut store) = inline_host("song-assigned", "lua", code);
+    let mut ctx = host.make_context(ScriptStateSnapshot::empty_placeholder(), &mods, &mut store);
+    let mut canceled = |host: &mut ScriptHost, hook: HookKind| {
+        let mut ev = ScriptEvent::new(hook.clone());
+        host.dispatch(&hook, &mut ev, &mut ctx);
+        ev.canceled
+    };
+    canceled(&mut host, HookKind::Create);
+    assert!(canceled(&mut host, HookKind::BeatHit), "set at top level");
+    assert!(canceled(&mut host, HookKind::StepHit), "set in on_create");
+
+    canceled(&mut host, HookKind::MeasureHit);
+    assert!(!host.has_hook_listeners(&HookKind::BeatHit));
+    assert!(!canceled(&mut host, HookKind::BeatHit), "removed");
+
+    host.tick_timers_and_tweens(0.2, &mut ctx);
+    assert!((ctx.mutable.health - 1.5).abs() < 1e-6, "late timer target");
+    assert!(host.runtime_errors.is_empty(), "{:?}", host.runtime_errors);
+}

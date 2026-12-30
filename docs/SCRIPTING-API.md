@@ -56,6 +56,7 @@ Define any of these functions in your script—the engine only calls the ones yo
 | `on_menu_update(e)` | `e.dt`, `e.state` | Global menu script: every frame on a menu. |
 | `on_story_change(e)` | `e.level`, `e.difficulty` | Global menu script: Story Mode selection changed. |
 
+- **Lua:** a hook is a global function of the script, however it is assigned: `function on_beat(e)`, `on_beat = other_function` or `_G["on_beat"] = …`, at any time; `on_beat = nil` removes it. On the menus a script only runs if its code names a menu hook, so write the name out instead of building it (`_G["on_" .. x]`). `on_create` does not run there: assign menu hooks at the top level or in another menu hook.
 - **Note parameters:** `e.params` is a map of the note's V-Slice parameters by name (`p: [{"n": "cg5Sing", "v": 1}]` in a V-Slice note, read as `e.params.cg5Sing`), or an empty map. A chart note whose `p` is that list takes its side from `d` like V-Slice (0-3 player, 4-7 opponent) instead of `"pl"` / `"op"`. `notes()`, `add_note` and `on_note_spawn` carry them too.
 - `emit(name)` / `emit(name, val)` — dispatches a custom hook (`fn <name>(e)` / `function <name>(e)`) across all active scripts, after the calling hook returns; `val` arrives as `e.value` (also `e.data`) and `name` as `e.name`.
 
