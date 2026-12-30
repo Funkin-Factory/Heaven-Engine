@@ -622,6 +622,7 @@ History before this file exists only in `git log`.
 
 ### Fixed
 
+- Tests: `failed_song_stem_does_not_stall_audio_mix` (`tests/unit/play_preload.rs`) failed at random on a busy computer. It ran 200 updates without waiting, which could end before the asset thread reported the missing file; it now waits for that report for up to 60 s, and so does the test beside it that waited 200 updates for an image.
 - Tests: two script effect tests (`tests/unit/audio_script_fx.rs`) failed at random on a busy computer. They slept 4 ms per chunk and assumed the effect's worker thread had kept up; they now wait until it has answered every block sent, for up to 60 s.
 - Tests: the two menu leak tests (`play_plugin`) failed at random on slow computers, as in CI. They counted images while some were still loading or while Story Mode's black wipe was still on screen; now they wait for both, and say what is pending if it never ends.
 - Lua: a menu hook assigned as `on_menu_update = other_function` runs, like `function on_menu_update(e)`. Menus never call `on_create`, so the hooks were guessed from the text of the script, which only knew `function name(` and `name = function`; now any mention of the name outside comments makes the script run, and then its real functions are looked up. Song hooks had a related fault: one assigned after the script loaded, for example inside `on_create`, was ignored, and so was a function named in `after` that was defined later. Scripts that never name a menu hook still do not run on the menus.

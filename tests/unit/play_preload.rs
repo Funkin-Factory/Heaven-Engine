@@ -9,8 +9,29 @@ use crate::play::stage::loader::{ResolvedStageProp, StagePropKind};
 use bevy::asset::{LoadState, UntypedAssetId, UntypedHandle};
 use bevy::prelude::*;
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use crate::play::preload::*;
+
+/// Longest wait for the asset threads. Only a stuck load gets near it: on a busy computer they can
+/// go without running for far longer than many updates take.
+const ASSET_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Updates `app` until `done` returns true, and panics if that takes longer than `ASSET_TIMEOUT`.
+fn update_until(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+    let started = Instant::now();
+    loop {
+        app.update();
+        if done(app) {
+            return;
+        }
+        assert!(
+            started.elapsed() < ASSET_TIMEOUT,
+            "{what} did not happen in {ASSET_TIMEOUT:?}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
 
 #[test]
 fn in_memory_handles_do_not_stall_preload_barrier() {
@@ -46,13 +67,9 @@ fn add_async_handles_hold_the_preload_barrier_until_loaded() {
     let mut tracker = PlayPreloadTracker::default();
     tracker.register_handle(never);
     tracker.register_handle(ready.clone());
-    for _ in 0..200 {
-        app.update();
-        if app.world().resource::<Assets<Image>>().contains(&ready) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+    update_until(&mut app, "loading the ready image", |app| {
+        app.world().resource::<Assets<Image>>().contains(&ready)
+    });
     let prog = tracker.poll(&server, true);
     assert_eq!(prog.total_assets, 2);
     assert_eq!(prog.loaded_assets, 1);
@@ -72,12 +89,9 @@ fn failed_song_stem_does_not_stall_audio_mix() {
         .init_asset::<AudioSource>();
     let server = app.world().resource::<AssetServer>().clone();
     let missing: Handle<AudioSource> = server.load("gameplay/songs/__missing_song__/Voices.ogg");
-    for _ in 0..200 {
-        app.update();
-        if matches!(server.load_state(&missing), LoadState::Failed(_)) {
-            break;
-        }
-    }
+    update_until(&mut app, "the failure of the missing stem", |_| {
+        matches!(server.load_state(&missing), LoadState::Failed(_))
+    });
     assert!(matches!(server.load_state(&missing), LoadState::Failed(_)));
 
     let track = |role, handle| TrackHandle {
