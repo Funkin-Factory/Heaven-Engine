@@ -4,9 +4,11 @@ import bevy_render::color_operations::linear_to_srgb;
 struct StageOverlaySlot {
     // (top_left_x, top_left_y, world_w, world_h)
     rect: vec4<f32>,
-    // (scroll_x, scroll_y, alpha, mode_f32): 0=Overlay, 1=HardLight, 2=SrgbAdd, <0=disabled
+    // Part of the texture that is drawn: (left, top, width, height)
+    uv: vec4<f32>,
+    // (scroll_x, scroll_y, alpha, mode_f32): 0=Overlay, 1=HardLight, 2=SrgbAdd, 3=Difference, <0=disabled
     params: vec4<f32>,
-    // (tint_r, tint_g, tint_b, flip_bits_f32): bit0=flip_x, bit1=flip_y
+    // (tint_r, tint_g, tint_b, flip_bits_f32): bit0=flip_x, bit1=flip_y, bit2=stored on its side
     tint_and_flip: vec4<f32>,
 };
 
@@ -45,7 +47,23 @@ fn sample_mask_slot(slot_idx: i32, uv: vec2<f32>) -> f32 {
     return textureSampleLevel(mask_tex3, screen_sampler, uv, 0.0).a;
 }
 
-fn sample_overlay_slot(slot_idx: i32, uv: vec2<f32>) -> vec4<f32> {
+fn overlay_slot_size(slot_idx: i32) -> vec2<f32> {
+    if slot_idx == 0 {
+        return vec2<f32>(textureDimensions(ov_tex0));
+    } else if slot_idx == 1 {
+        return vec2<f32>(textureDimensions(ov_tex1));
+    } else if slot_idx == 2 {
+        return vec2<f32>(textureDimensions(ov_tex2));
+    }
+    return vec2<f32>(textureDimensions(ov_tex3));
+}
+
+// `frame` is the drawn part of the texture and `frame_uv` a point in it. It never reads the next
+// frame of the atlas.
+fn sample_overlay_slot(slot_idx: i32, frame: vec4<f32>, frame_uv: vec2<f32>) -> vec4<f32> {
+    let half_texel = vec2<f32>(0.5) / overlay_slot_size(slot_idx);
+    let last = max(frame.xy + frame.zw - half_texel, frame.xy + half_texel);
+    let uv = clamp(frame.xy + frame_uv * frame.zw, frame.xy + half_texel, last);
     if slot_idx == 0 {
         return textureSampleLevel(ov_tex0, ov_sampler, uv, 0.0);
     } else if slot_idx == 1 {
@@ -110,7 +128,12 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             ov_uv.y = 1.0 - ov_uv.y;
         }
 
-        let tex_sample = sample_overlay_slot(i, ov_uv);
+        // An atlas frame stored on its side: its right edge in the texture is its top on screen.
+        if (flip_bits & 4u) != 0u {
+            ov_uv = vec2<f32>(1.0 - ov_uv.y, ov_uv.x);
+        }
+
+        let tex_sample = sample_overlay_slot(i, slot.uv, ov_uv);
         let covered = clamp(sample_mask_slot(i, game_uv), 0.0, 1.0);
         let eff_alpha = clamp(tex_sample.a * alpha * (1.0 - covered), 0.0, 1.0);
         if eff_alpha <= 0.0001 {
@@ -128,6 +151,8 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         } else if mode < 1.5 {
             let res = apply_openfl_hardlight(bg_srgb, src_srgb);
             bg_srgb = clamp(mix(bg_srgb, res, eff_alpha), vec3<f32>(0.0), vec3<f32>(1.0));
+        } else if mode > 2.5 {
+            bg_srgb = mix(bg_srgb, abs(bg_srgb - src_srgb), eff_alpha);
         } else {
             bg_srgb = clamp(bg_srgb + src_srgb * eff_alpha, vec3<f32>(0.0), vec3<f32>(1.0));
         }

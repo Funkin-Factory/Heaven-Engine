@@ -271,6 +271,7 @@ fn sync_receptors(
         let rot =
             Quat::from_rotation_z(-(rec_state.mod_angle_deg + mod_angle).to_radians() + frame_rot);
         let middle_alpha = strum.middlescroll_alpha();
+        let shown = if rec_state.mod_visible { 1.0 } else { 0.0 };
         let anchor =
             mod_pos.unwrap_or_else(|| Vec2::new(strum.lane_x(rec.lane), strum.lane_y(rec.lane)));
         set_sprite_flip(&mut sprite, flip[0], flip[1]);
@@ -293,6 +294,7 @@ fn sync_receptors(
                 style.strum_alpha
                     * rec_state.alpha
                     * rec_state.mod_alpha
+                    * shown
                     * mod_alpha
                     * middle_alpha
                     * hud_alpha,

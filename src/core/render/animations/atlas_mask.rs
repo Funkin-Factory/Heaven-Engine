@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, Image, ImageSampler, ImageType};
@@ -8,7 +7,7 @@ use bevy::render::render_resource::TextureFormat;
 
 use super::animate_atlas::{
     AnimateAtlas, AnimateElement, AnimateLayerType, AnimateSpriteEntry, AnimateTimelineFrame,
-    AnimateTimelineLayer, BakedSheetImage,
+    AnimateTimelineLayer, AtlasFiles, BakedSheetImage,
 };
 use super::atlas_composite::{
     CompositePiece, collect_single_layer_frame_pieces, collect_single_layer_tick_pieces,
@@ -124,11 +123,10 @@ fn any_clipped_layer(layers: &[AnimateTimelineLayer]) -> bool {
         .any(|l| l.layer_type == AnimateLayerType::Clipped)
 }
 
-pub(super) fn load_spritemap_pixels(dir: &Path, count: usize) -> Option<Vec<LoadedSheetPixels>> {
-    let mut out = Vec::with_capacity(count);
-    for idx in 1..=count {
-        let path = dir.join(format!("spritemap{idx}.png"));
-        let bytes = fs::read(&path).ok()?;
+pub(super) fn load_spritemap_pixels(files: &AtlasFiles) -> Option<Vec<LoadedSheetPixels>> {
+    let mut out = Vec::with_capacity(files.sheets.len());
+    for sheet in &files.sheets {
+        let bytes = fs::read(&sheet.png).ok()?;
         let mut img = Image::from_buffer(
             &bytes,
             ImageType::Extension("png"),
@@ -567,7 +565,7 @@ pub(crate) fn bake_timeline_list(
     }
 }
 
-pub(super) fn bake_clipped_layers(atlas: &mut AnimateAtlas, dir: &Path) {
+pub(super) fn bake_clipped_layers(atlas: &mut AnimateAtlas, files: &AtlasFiles) {
     let has_any = any_clipped_layer(&atlas.main_layers)
         || atlas
             .symbols
@@ -577,7 +575,7 @@ pub(super) fn bake_clipped_layers(atlas: &mut AnimateAtlas, dir: &Path) {
         return;
     }
     let orig_count = atlas.spritemap_count.max(1);
-    let Some(sheets) = load_spritemap_pixels(dir, orig_count) else {
+    let Some(sheets) = load_spritemap_pixels(files) else {
         return;
     };
 

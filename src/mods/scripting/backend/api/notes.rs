@@ -190,6 +190,18 @@ fn api_get_lane_scale(
     Ok(vec2_f32_list(s))
 }
 
+/// `receptor_visible(lane, visible)`: the receptor alone; the notes of the lane stay.
+fn api_receptor_visible(
+    ctx: &mut ScriptContext,
+    args: &[ScriptValue],
+) -> Result<ScriptValue, String> {
+    ctx.commands.push(ScriptCommand::SetReceptorVisible {
+        lane: arg_usize(args, 0)?,
+        visible: arg_bool(args, 1)?,
+    });
+    Ok(ScriptValue::Null)
+}
+
 fn api_get_lane_alpha(
     ctx: &mut ScriptContext,
     args: &[ScriptValue],
@@ -544,6 +556,7 @@ pub(crate) fn api_entries() -> Vec<ScriptApiEntry> {
         ScriptApiEntry::new(&["get_lane_angle"], &[1], api_get_lane_angle),
         ScriptApiEntry::new(&["get_lane_scale"], &[1], api_get_lane_scale),
         ScriptApiEntry::new(&["get_lane_alpha"], &[1], api_get_lane_alpha),
+        ScriptApiEntry::new(&["receptor_visible"], &[2], api_receptor_visible),
         ScriptApiEntry::new(&["reset_lanes"], &[0], api_reset_lanes),
         ScriptApiEntry::new(&["tween_lane"], &[4, 5], api_tween_lane),
         ScriptApiEntry::new(&["strum_anim"], &[2], api_strum_anim),

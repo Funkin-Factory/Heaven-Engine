@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
-use bevy::text::FontSource;
+use bevy::text::{FontSource, TextBounds};
 
 use crate::mods::ModRegistry;
 use crate::play::camera::hud::{hud_render_layer, overlay_render_layer};
@@ -22,6 +22,23 @@ fn parse_text_anchor(align: &str) -> Anchor {
         "bottom_left" | "bl" => Anchor::BOTTOM_LEFT,
         "bottom_right" | "br" => Anchor::BOTTOM_RIGHT,
         _ => Anchor::CENTER_LEFT,
+    }
+}
+
+/// Justification of wrapped lines for a text anchored at `anchor`.
+fn justify_of(anchor: Anchor) -> Justify {
+    match anchor.as_vec().x {
+        x if x < 0.0 => Justify::Left,
+        x if x > 0.0 => Justify::Right,
+        _ => Justify::Center,
+    }
+}
+
+/// The drop shadow of a script text of that opacity.
+fn text_shadow(alpha: f32) -> bevy::sprite::Text2dShadow {
+    bevy::sprite::Text2dShadow {
+        offset: Vec2::new(2.0, -2.0),
+        color: Color::srgba(0.0, 0.0, 0.0, alpha),
     }
 }
 
@@ -130,10 +147,7 @@ pub(crate) fn handle_text_cmd(
                     ..default()
                 },
                 TextColor(Color::srgba(color[0], color[1], color[2], color[3])),
-                bevy::sprite::Text2dShadow {
-                    offset: Vec2::new(2.0, -2.0),
-                    color: Color::srgba(0.0, 0.0, 0.0, color[3]),
-                },
+                text_shadow(color[3]),
                 anchor,
                 Transform::from_xyz(0.0, 0.0, *z),
                 Visibility::Visible,
@@ -269,6 +283,51 @@ pub(crate) fn handle_text_cmd(
                         bevy::camera::visibility::RenderLayers::layer(0)
                     };
                     world.entity_mut(ent).insert(layer);
+                });
+            }
+        }
+        ScriptCommand::SetTextWidth {
+            id,
+            width_px,
+            align,
+        } => {
+            let target = texts
+                .iter()
+                .find(|(_, txt, ..)| txt.id == *id)
+                .map(|(ent, ..)| ent)
+                .or_else(|| pending_texts.get(id).copied());
+            if let Some(ent) = target {
+                let (width_px, align) = (*width_px, align.as_deref().map(parse_text_anchor));
+                commands.queue(move |world: &mut World| {
+                    let anchor = align
+                        .or_else(|| world.get::<Anchor>(ent).copied())
+                        .unwrap_or(Anchor::CENTER_LEFT);
+                    let Ok(mut text) = world.get_entity_mut(ent) else {
+                        return;
+                    };
+                    let bounds = width_px.map_or(TextBounds::UNBOUNDED, TextBounds::new_horizontal);
+                    text.insert((bounds, TextLayout::justify(justify_of(anchor))));
+                });
+            }
+        }
+        ScriptCommand::SetTextShadow { id, visible } => {
+            let target = texts
+                .iter()
+                .find(|(_, txt, ..)| txt.id == *id)
+                .map(|(ent, ..)| ent)
+                .or_else(|| pending_texts.get(id).copied());
+            if let Some(ent) = target {
+                let visible = *visible;
+                commands.queue(move |world: &mut World| {
+                    let Ok(mut text) = world.get_entity_mut(ent) else {
+                        return;
+                    };
+                    if visible {
+                        let alpha = text.get::<TextColor>().map_or(1.0, |color| color.0.alpha());
+                        text.insert(text_shadow(alpha));
+                    } else {
+                        text.remove::<bevy::sprite::Text2dShadow>();
+                    }
                 });
             }
         }

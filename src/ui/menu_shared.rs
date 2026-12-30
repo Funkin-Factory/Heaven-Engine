@@ -134,6 +134,10 @@ pub struct MenuSharedState {
     pub music_volume: f32,
     pub target_volume: f32,
     pub fade_rate: f32,
+    /// Factor scripts put over the music (`fade_menu_music`), and where it is going.
+    script_gain: f32,
+    script_gain_target: f32,
+    script_gain_rate: f32,
     pub elapsed_s: f64,
     /// Playback speed of the menu music (1 = normal); a new track starts at 1.
     pub music_pitch: f32,
@@ -161,6 +165,9 @@ impl Default for MenuSharedState {
             music_volume: 0.0,
             target_volume: 0.0,
             fade_rate: 0.0,
+            script_gain: 1.0,
+            script_gain_target: 1.0,
+            script_gain_rate: 0.0,
             elapsed_s: 0.0,
             music_pitch: 1.0,
             conductor: Conductor::new(MENU_BPM),
@@ -316,6 +323,27 @@ impl MenuSharedState {
             ((self.music_volume - target).abs() / duration_s).max(0.001)
         } else {
             100.0
+        };
+    }
+
+    /// Moves the scripts' factor over the menu music and previews to `gain` in `duration_s`.
+    pub(crate) fn fade_script_gain(&mut self, gain: f32, duration_s: f32) {
+        self.script_gain_target = gain.clamp(0.0, 1.0);
+        self.script_gain_rate = if duration_s > 0.0 {
+            (self.script_gain - self.script_gain_target).abs() / duration_s
+        } else {
+            self.script_gain = self.script_gain_target;
+            0.0
+        };
+    }
+
+    fn step_script_gain(&mut self, dt_s: f32) {
+        let step = self.script_gain_rate * dt_s;
+        let left = self.script_gain_target - self.script_gain;
+        self.script_gain = if left.abs() <= step {
+            self.script_gain_target
+        } else {
+            self.script_gain + step.copysign(left)
         };
     }
 
@@ -552,7 +580,8 @@ pub fn tick_menu_shared_system(
         }
         let elapsed_ms = shared.elapsed_s * 1000.0;
         shared.conductor_update = shared.conductor.update(elapsed_ms);
-        let desired = shared.music_volume.max(0.0);
+        shared.step_script_gain(dt);
+        let desired = shared.music_volume.max(0.0) * shared.script_gain;
         for mut sink in &mut sinks {
             if (sink.volume().to_linear() - desired).abs() > 1e-4 {
                 sink.set_volume(Volume::Linear(desired));

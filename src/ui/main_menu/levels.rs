@@ -78,6 +78,8 @@ pub(crate) struct LevelPropData {
 pub(crate) struct StoryWeekEntry {
     /// Level id (file stem of `ui/story-mode/levels/<id>.json`).
     pub(crate) id: String,
+    /// Place in the list before any menu script sorts it: the base game's levels, then mods'.
+    pub(crate) load_order: usize,
     pub(crate) name: String,
     pub(crate) songs: Vec<String>,
     /// Display names of `songs` (`songName` from each chart's `meta.json`).
@@ -227,6 +229,7 @@ pub(super) fn load_story_weeks(mods: &ModRegistry) -> Vec<StoryWeekEntry> {
                 .collect();
             out.push(StoryWeekEntry {
                 id: id.clone(),
+                load_order: out.len(),
                 name: if parsed.name.is_empty() {
                     id.to_uppercase()
                 } else {
@@ -253,6 +256,7 @@ pub(super) fn load_story_weeks(mods: &ModRegistry) -> Vec<StoryWeekEntry> {
             .collect();
         out.push(StoryWeekEntry {
             id: "week1".to_string(),
+            load_order: 0,
             name: "DADDY DEAREST".to_string(),
             track_names: songs.iter().map(|s| song_display_name(mods, s)).collect(),
             songs,

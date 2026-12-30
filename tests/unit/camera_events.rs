@@ -2,7 +2,7 @@ use serde_json::json;
 
 use crate::play::types::PlayStateParams;
 
-use crate::play::camera::events::{load_song_events, parse_raw_song_event};
+use crate::play::camera::events::{parse_raw_song_event, parse_song_events};
 use crate::play::scene::PlayState;
 use crate::play::types::SongEventData;
 use crate::scripting::ScriptCommand;
@@ -55,6 +55,33 @@ fn set_health_icon_maps_native_char_indices_and_scale() {
 }
 
 #[test]
+fn set_target_bop_speed_changes_how_often_a_character_dances() {
+    let mut state = PlayState::new(PlayStateParams::default());
+    for (value, expected_target, expected_beats) in [
+        (
+            json!({ "target": "girlfriend", "rate": 0.5 }),
+            "girlfriend",
+            0.5,
+        ),
+        (json!({ "target": "dad", "rate": 100 }), "dad", 100.0),
+        (json!({}), "boyfriend", 1.0),
+    ] {
+        state.pending_event_commands.clear();
+        let event = parse_raw_song_event(1000.0, "SetTargetBopSpeed".to_string(), value);
+        state.apply_due_song_event(&event);
+        assert!(
+            matches!(
+                state.pending_event_commands.as_slice(),
+                [ScriptCommand::SetCharacterDanceEvery { target, beats }]
+                    if target == expected_target && (*beats - expected_beats).abs() < 1e-6
+            ),
+            "{:?}",
+            state.pending_event_commands
+        );
+    }
+}
+
+#[test]
 fn parses_vslice_and_mania_scroll_velocity_events() {
     let ev = parse_raw_song_event(
         43438.5,
@@ -78,8 +105,8 @@ fn parses_vslice_and_mania_scroll_velocity_events() {
     assert_eq!(ev.duration_steps, Some(1.52));
     assert_eq!(ev.strumline_target, "player");
 
-    let events = load_song_events(
-        Path::new("assets/gameplay/songs/monster/chart/events.json"),
+    let events = parse_song_events(
+        &std::fs::read_to_string("assets/gameplay/songs/monster/chart/events.json").unwrap(),
         "hard",
     );
     let sv_events: Vec<&SongEventData> = events

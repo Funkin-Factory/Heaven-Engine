@@ -294,7 +294,6 @@ mod menu_automation {
         );
         assert!(resp.ok);
         assert_eq!(menu.sub_screen, MainMenuSubScreen::Options);
-        assert!(menu.overlay_dirty);
     }
 
     #[test]

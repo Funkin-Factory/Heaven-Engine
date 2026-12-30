@@ -23,8 +23,8 @@
 ---@field state? string Active menu screen (`on_state_change_end`, `on_menu_update`, `on_freeplay_*`).
 ---@field level? string Story level id (`on_story_change`), or the one the Freeplay song is listed under (`on_freeplay_*`).
 ---@field difficulty? string Selected difficulty (`on_story_change`, `on_state_change_end`, `on_freeplay_*`).
----@field song? string Selected song id (`on_freeplay_select`, `on_freeplay_confirm`, `on_freeplay_close`).
----@field variation? string Selected chart variation (`on_freeplay_select`, `on_freeplay_confirm`, `on_freeplay_close`).
+---@field song? string Selected song id (`on_freeplay_select`, `on_freeplay_confirm`, `on_freeplay_locked`, `on_freeplay_close`).
+---@field variation? string Selected chart variation (`on_freeplay_select`, `on_freeplay_confirm`, `on_freeplay_locked`, `on_freeplay_close`).
 ---@field character? string Active playable character id (`on_freeplay_*`).
 ---@field random? boolean Whether the Random capsule is selected (`on_freeplay_select`, `on_freeplay_confirm`).
 ---@field instrumentals? (string|table)[] Instrumentals to choose from: ids (`""` the chart's own) or `{id, name}`; assign a new array (`on_freeplay_instrumentals`).
@@ -61,6 +61,7 @@
 -- function on_freeplay_select(e) end  -- global menu scripts (e.song, e.difficulty, e.variation, e.character, e.random)
 -- function on_freeplay_instrumentals(e) end -- global menu scripts (replace e.instrumentals)
 -- function on_freeplay_confirm(e) end -- cancelable (return false or e.cancel()); e.instrumental
+-- function on_freeplay_locked(e) end  -- cancelable; a locked song was accepted
 -- function on_freeplay_close(e) end   -- global menu scripts
 
 -- ============================================================================
@@ -123,14 +124,22 @@
 -- [system] window_title_columns(char): How many copies of a character fit now in the window's title bar: measured on Windows, a low estimate on Linux; nil/() in fullscreen
 -- [shader] set_cam_shader(cam, path) / set_cam_shader_val(cam, key, v) / set_cam_shader_vec(cam, key, x, y[, z, w]) / clear_cam_shader([cam]): Fullscreen WGSL/WESL or OpenFL GLSL (.frag) post-process shaders on game, hud, overlay, or named sub-cameras
 -- [camera] create_cam(id, x, y, w, h[, zoom, layer, order]) / set_cam_viewport(id, x, y, w, h) / set_cam_pos_id(id, x, y) / set_cam_zoom_id(id, zoom) / set_cam_angle_id(id, deg) / destroy_cam(id): Dynamic secondary / picture-in-picture cameras with logical 1280x720 viewports
--- [character] set_atlas_symbol_frame(target, symbol, frame): Override the displayed frame of a named symbol inside a character's Adobe Animate atlas (frame < 0 clears)
+-- [character] set_atlas_symbol_frame(target, symbol, frame): Override the displayed frame of a named symbol inside a character's Adobe Animate atlas (frame < 0 clears, past its last frame hides it)
 -- [stage] swap_stage(stage_id): Swap the active stage at runtime, keeping dynamic script props and updating character slots/zoom
 -- [gameplay] set_gameover_suffix(music[, sfx[, anim]]) / set_gameover_music(music[, confirm]) / set_gameover_sound(sfx) / set_gameover_quote(path[, subtitles[, delay_s]]) / set_gameover_char(char_id) / set_gameover_bg(hex) / set_gameover_flash(hex[, dur]) / set_gameover_can_exit(bool) / set_gameover_can_retry(bool) / set_gameover_follow(bool): Customize the Game Over screen: music/loss-sound/animation suffixes, explicit audio, a one-death quote with optional subtitles and delay, a replacement character, background color, flash, whether the player can exit or retry, and whether the screen or scripts move the camera; on_game_over_confirm picks the confirm animation (e.anim) and fade delay (e.delay) or cancels the retry
 -- [notes] set_strum_alpha(side, alpha): Set continuous alpha (0..1) for all lanes of player, opponent, or both strumlines
--- [menu] set_freeplay_locked(song_id, locked) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]]): Lock/unlock, hide, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes)
+-- [notes] receptor_visible(lane, visible): Show or hide the receptor of a lane (0..3 player, 4..7 opponent) without hiding its notes, unlike lane_alpha
+-- [menu] set_freeplay_locked(song_id, locked) / set_freeplay_new(song_id, is_new[, difficulty]) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]]): Lock/unlock, hide, tag as NEW, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', 'week:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes)
 -- [menu] song_beaten(song[, difficulties[, variation]]) / level_beaten(level[, difficulties[, variation]]): V-Slice Save.hasBeatenSong / hasBeatenLevel: whether the save has a positive score on any of the difficulties (easy, normal and hard when nil or left out), in menus and songs
 -- [system] date(): Local date and time: {year, month (1-12), day, hour, minute, second, weekday (0 = Sunday)}
--- [menu] set_title_bg(path[, scale]) / add_intro_texts(pairs): Override the title screen background image and append extra [line1, line2] intro text pairs
+-- [menu] set_title_bg(path[, scale]) / add_intro_texts(pairs) / set_intro_texts(pairs) / set_title_logo(path[, x, y[, prefix]]) / set_title_dancer(path[, x, y[, prefix]]) / add_attract_video(path): Override the title screen background, logo and dancer (Sparrow sheets, empty path restores), add [line1, line2] intro text pairs or use only yours, and add videos that play when the title is left alone
+-- [menu] add_credits_entry(header[, lines]): Add a section at the top of the Credits screen
+-- [menu] set_menu_input(enabled) / fade_menu_music(volume, duration_s): Stop the menu from reading keys while a script shows a popup, and fade the menu music
+-- [menu] is_favorite(song) / control_key(control): Whether a song is a Freeplay favorite, and the name of the main key bound to a control ('' for none), in menus and songs
+-- [camera] overlay_shake(intensity, duration): Shake the overlay (cutscene) camera; intensity is a part of the screen's size
+-- [text] set_text_width(id, width_px[, align]): Wrap a text at a width in pixels (0 for a single line), aligned as 'left', 'center' or 'right' (its anchor's side when left out)
+-- [text] text_shadow(id, visible): Show or hide the drop shadow that every script text starts with
+-- [audio] snd_position(tag): Time a tagged sound has played, in ms (0 when it is not playing)
 -- [menu] set_story_level_songs(level_id, songs) / set_story_level_tracks(level_id, names) / set_story_level_title(level_id, path) / set_story_level_bg(level_id, hex) / set_story_level_name(level_id, name) / set_story_level_prop(level_id, index, asset_path) / set_story_level_variations(level_id, variations) / set_story_selector_arrows(level_id, atlas_path, idle_prefix, toggle_prefix) / set_story_variation_nametag(level_id, variation, asset_path, scale_x, scale_y, off_x, off_y) / story_variation(): Dynamically override a Story Mode week's song playlist, the names listed under TRACKS, title image, background hex color, display name, prop asset paths, selectable variations (cycled with Q/E), custom variation selector arrows, or custom variation nametags; story_variation() returns the selected variation
 -- [stage] set_prop_clip(id, x, y, w, h) / clear_prop_clip(id): Crop a sprite prop to a pixel sub-rectangle without stretching (Bevy Sprite::rect); clear_prop_clip restores the full image
 
@@ -147,12 +156,23 @@ function acc() end
 ---@return any
 function add_anim(arg1, arg2) end
 
+--- Override the title screen background, logo and dancer (Sparrow sheets, empty path restores), add [line1, line2] intro text pairs or use only yours, and add videos that play when the title is left alone (`set_title_bg(path[, scale]) / add_intro_texts(pairs) / set_intro_texts(pairs) / set_title_logo(path[, x, y[, prefix]]) / set_title_dancer(path[, x, y[, prefix]]) / add_attract_video(path)`)
+---@param arg1 any
+---@return any
+function add_attract_video(arg1) end
+
+--- Add a section at the top of the Credits screen (`add_credits_entry(header[, lines])`)
+---@param arg1 any
+---@param arg2? any
+---@return any
+function add_credits_entry(arg1, arg2) end
+
 --- Health control (`hp() / set_hp(v) / add_hp(d)`)
 ---@param arg1 any
 ---@return any
 function add_hp(arg1) end
 
---- Override the title screen background image and append extra [line1, line2] intro text pairs (`set_title_bg(path[, scale]) / add_intro_texts(pairs)`)
+--- Override the title screen background, logo and dancer (Sparrow sheets, empty path restores), add [line1, line2] intro text pairs or use only yours, and add videos that play when the title is left alone (`set_title_bg(path[, scale]) / add_intro_texts(pairs) / set_intro_texts(pairs) / set_title_logo(path[, x, y[, prefix]]) / set_title_dancer(path[, x, y[, prefix]]) / add_attract_video(path)`)
 ---@param arg1 any
 ---@return any
 function add_intro_texts(arg1) end
@@ -533,6 +553,11 @@ function clear_window_title() end
 ---@return any
 function combo() end
 
+--- Whether a song is a Freeplay favorite, and the name of the main key bound to a control ('' for none), in menus and songs (`is_favorite(song) / control_key(control)`)
+---@param arg1 any
+---@return any
+function control_key(arg1) end
+
 --- Custom WGSL/WESL or OpenFL GLSL (.frag) shaders, blend modes and presets; GLSL uniforms are set by name with set_shader_val/set_shader_vec; copy_shader gives a target the built-in shader another has now (`set_shader(t, path) / set_shader_val(t, k, v) / set_shader_vec(...) / set_shader_tex(t, path) / set_blend(t, m) / clear_shader(t) / copy_shader(from, to)`)
 ---@param arg1 any
 ---@param arg2 any
@@ -697,6 +722,12 @@ function exit_song(arg1) end
 ---@param arg4? any
 ---@return any
 function fade(arg1, arg2, arg3, arg4) end
+
+--- Stop the menu from reading keys while a script shows a popup, and fade the menu music (`set_menu_input(enabled) / fade_menu_music(volume, duration_s)`)
+---@param arg1 any
+---@param arg2? any
+---@return any
+function fade_menu_music(arg1, arg2) end
 
 --- Mod-sandboxed VFS and JSON utilities (`file_exists(p) / dir_exists(p) / ls(p) / read_file(p) / read_merged(p) / from_json(s) / to_json(v)`)
 ---@param arg1 any
@@ -989,6 +1020,11 @@ function instrumental() end
 ---@return any
 function is_char_vis(arg1) end
 
+--- Whether a song is a Freeplay favorite, and the name of the main key bound to a control ('' for none), in menus and songs (`is_favorite(song) / control_key(control)`)
+---@param arg1 any
+---@return any
+function is_favorite(arg1) end
+
 ---@param arg1 any
 ---@return any
 function is_prop_vis(arg1) end
@@ -1240,6 +1276,12 @@ function overlay_fade(arg1, arg2, arg3) end
 ---@param arg2 any
 ---@return any
 function overlay_flash(arg1, arg2) end
+
+--- Shake the overlay (cutscene) camera; intensity is a part of the screen's size (`overlay_shake(intensity, duration)`)
+---@param arg1 any
+---@param arg2 any
+---@return any
+function overlay_shake(arg1, arg2) end
 
 ---@param arg1 any
 ---@return any
@@ -1558,6 +1600,12 @@ function read_json(arg1, arg2) end
 ---@return any
 function read_merged(arg1) end
 
+--- Show or hide the receptor of a lane (0..3 player, 4..7 opponent) without hiding its notes, unlike lane_alpha (`receptor_visible(lane, visible)`)
+---@param arg1 any
+---@param arg2 any
+---@return any
+function receptor_visible(arg1, arg2) end
+
 ---@param arg1 any
 ---@param arg2? any
 ---@return any
@@ -1709,7 +1757,7 @@ function seek_video(arg1, arg2) end
 ---@return any
 function set_adjust_color(arg1, arg2, arg3, arg4, arg5) end
 
---- Override the displayed frame of a named symbol inside a character's Adobe Animate atlas (frame < 0 clears) (`set_atlas_symbol_frame(target, symbol, frame)`)
+--- Override the displayed frame of a named symbol inside a character's Adobe Animate atlas (frame < 0 clears, past its last frame hides it) (`set_atlas_symbol_frame(target, symbol, frame)`)
 ---@param arg1 any
 ---@param arg2 any
 ---@param arg3 any
@@ -1884,23 +1932,23 @@ function set_downscroll(arg1) end
 ---@return any
 function set_drop_shadow(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12) end
 
---- Lock/unlock, hide, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
+--- Lock/unlock, hide, tag as NEW, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', 'week:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_new(song_id, is_new[, difficulty]) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
 ---@param arg1 any
 ---@return any
 function set_freeplay_backing_color(arg1) end
 
---- Lock/unlock, hide, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
+--- Lock/unlock, hide, tag as NEW, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', 'week:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_new(song_id, is_new[, difficulty]) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
 ---@param arg1 any
 ---@return any
 function set_freeplay_bg(arg1) end
 
---- Lock/unlock, hide, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
+--- Lock/unlock, hide, tag as NEW, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', 'week:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_new(song_id, is_new[, difficulty]) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
 ---@param arg1 any
 ---@param arg2 any
 ---@return any
 function set_freeplay_hidden(arg1, arg2) end
 
---- Lock/unlock, hide, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
+--- Lock/unlock, hide, tag as NEW, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', 'week:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_new(song_id, is_new[, difficulty]) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
 ---@param arg1 any
 ---@param arg2 any
 ---@param arg3? any
@@ -1908,30 +1956,37 @@ function set_freeplay_hidden(arg1, arg2) end
 ---@return any
 function set_freeplay_image(arg1, arg2, arg3, arg4) end
 
---- Lock/unlock, hide, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
+--- Lock/unlock, hide, tag as NEW, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', 'week:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_new(song_id, is_new[, difficulty]) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
 ---@param arg1 any
 ---@param arg2 any
 ---@return any
 function set_freeplay_locked(arg1, arg2) end
 
---- Lock/unlock, hide, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
+--- Lock/unlock, hide, tag as NEW, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', 'week:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_new(song_id, is_new[, difficulty]) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
+---@param arg1 any
+---@param arg2 any
+---@param arg3? any
+---@return any
+function set_freeplay_new(arg1, arg2, arg3) end
+
+--- Lock/unlock, hide, tag as NEW, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', 'week:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_new(song_id, is_new[, difficulty]) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
 ---@param arg1 any
 ---@param arg2 any
 ---@return any
 function set_freeplay_order(arg1, arg2) end
 
---- Lock/unlock, hide, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
+--- Lock/unlock, hide, tag as NEW, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', 'week:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_new(song_id, is_new[, difficulty]) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
 ---@param arg1 any
 ---@return any
 function set_freeplay_style(arg1) end
 
---- Lock/unlock, hide, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
+--- Lock/unlock, hide, tag as NEW, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', 'week:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_new(song_id, is_new[, difficulty]) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
 ---@param arg1 any
 ---@param arg2 any
 ---@return any
 function set_freeplay_text(arg1, arg2) end
 
---- Lock/unlock, hide, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
+--- Lock/unlock, hide, tag as NEW, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', 'week:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_new(song_id, is_new[, difficulty]) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
 ---@param arg1 any
 ---@return any
 function set_freeplay_view(arg1) end
@@ -2068,6 +2123,11 @@ function set_icon(arg1, arg2) end
 ---@return any
 function set_idle_suffix(arg1, arg2) end
 
+--- Override the title screen background, logo and dancer (Sparrow sheets, empty path restores), add [line1, line2] intro text pairs or use only yours, and add videos that play when the title is left alone (`set_title_bg(path[, scale]) / add_intro_texts(pairs) / set_intro_texts(pairs) / set_title_logo(path[, x, y[, prefix]]) / set_title_dancer(path[, x, y[, prefix]]) / add_attract_video(path)`)
+---@param arg1 any
+---@return any
+function set_intro_texts(arg1) end
+
 --- Grayscale, HSV, mosaic, gaussian blur and inverse-dots sprite filters (`set_grayscale(t[, amount]) / set_hsv(t, hue, sat, val) / set_mosaic(t, w[, h]) / set_gaussian_blur(t[, amount]) / set_inverse_dots(t[, amount])`)
 ---@param arg1 any
 ---@param arg2? any
@@ -2090,6 +2150,11 @@ function set_menu_bg(arg1, arg2) end
 ---@param arg2? any
 ---@return any
 function set_menu_flash_bg(arg1, arg2) end
+
+--- Stop the menu from reading keys while a script shows a popup, and fade the menu music (`set_menu_input(enabled) / fade_menu_music(volume, duration_s)`)
+---@param arg1 any
+---@return any
+function set_menu_input(arg1) end
 
 ---@param arg1 any
 ---@return any
@@ -2284,7 +2349,7 @@ function set_story_level_bg(arg1, arg2) end
 ---@return any
 function set_story_level_name(arg1, arg2) end
 
---- Lock/unlock, hide, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
+--- Lock/unlock, hide, tag as NEW, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', 'week:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_new(song_id, is_new[, difficulty]) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
 ---@param arg1 any
 ---@param arg2 any
 ---@return any
@@ -2363,11 +2428,34 @@ function set_text(arg1, arg2) end
 ---@return any
 function set_text_spans(arg1, arg2) end
 
---- Override the title screen background image and append extra [line1, line2] intro text pairs (`set_title_bg(path[, scale]) / add_intro_texts(pairs)`)
+--- Wrap a text at a width in pixels (0 for a single line), aligned as 'left', 'center' or 'right' (its anchor's side when left out) (`set_text_width(id, width_px[, align])`)
+---@param arg1 any
+---@param arg2 any
+---@param arg3? any
+---@return any
+function set_text_width(arg1, arg2, arg3) end
+
+--- Override the title screen background, logo and dancer (Sparrow sheets, empty path restores), add [line1, line2] intro text pairs or use only yours, and add videos that play when the title is left alone (`set_title_bg(path[, scale]) / add_intro_texts(pairs) / set_intro_texts(pairs) / set_title_logo(path[, x, y[, prefix]]) / set_title_dancer(path[, x, y[, prefix]]) / add_attract_video(path)`)
 ---@param arg1 any
 ---@param arg2? any
 ---@return any
 function set_title_bg(arg1, arg2) end
+
+--- Override the title screen background, logo and dancer (Sparrow sheets, empty path restores), add [line1, line2] intro text pairs or use only yours, and add videos that play when the title is left alone (`set_title_bg(path[, scale]) / add_intro_texts(pairs) / set_intro_texts(pairs) / set_title_logo(path[, x, y[, prefix]]) / set_title_dancer(path[, x, y[, prefix]]) / add_attract_video(path)`)
+---@param arg1 any
+---@param arg2? any
+---@param arg3? any
+---@param arg4? any
+---@return any
+function set_title_dancer(arg1, arg2, arg3, arg4) end
+
+--- Override the title screen background, logo and dancer (Sparrow sheets, empty path restores), add [line1, line2] intro text pairs or use only yours, and add videos that play when the title is left alone (`set_title_bg(path[, scale]) / add_intro_texts(pairs) / set_intro_texts(pairs) / set_title_logo(path[, x, y[, prefix]]) / set_title_dancer(path[, x, y[, prefix]]) / add_attract_video(path)`)
+---@param arg1 any
+---@param arg2? any
+---@param arg3? any
+---@param arg4? any
+---@return any
+function set_title_logo(arg1, arg2, arg3, arg4) end
 
 --- Story difficulty images, menu watermarks and main menu backgrounds (menu screens only) (`set_story_diff_image([level, diff,] path) / watermark_text([side]) / set_watermark_text([side,] text) / set_menu_bg(path[, scale]) / set_menu_flash_bg(path[, scale])`)
 ---@param arg1 any
@@ -2447,6 +2535,11 @@ function snd_pitch(arg1, arg2) end
 ---@return any
 function snd_playing(arg1) end
 
+--- Time a tagged sound has played, in ms (0 when it is not playing) (`snd_position(tag)`)
+---@param arg1 any
+---@return any
+function snd_position(arg1) end
+
 --- Tagged audio channel playback and control (`play_snd(tag, path[, vol, loop, pitch, start_ms]) / stop_snd(tag) / pause_snd(tag) / snd_vol(tag, v)`)
 ---@param arg1 any
 ---@param arg2 any
@@ -2482,7 +2575,7 @@ function sound_volume() end
 ---@return any
 function spawn_atlas(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) end
 
---- Lock/unlock, hide, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
+--- Lock/unlock, hide, tag as NEW, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', 'week:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes) (`set_freeplay_locked(song_id, locked) / set_freeplay_new(song_id, is_new[, difficulty]) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])`)
 ---@param arg1 any
 ---@param arg2 any
 ---@param arg3? any
@@ -2756,6 +2849,12 @@ function swap_strums(arg1) end
 ---@param arg2 any
 ---@return any
 function text_font(arg1, arg2) end
+
+--- Show or hide the drop shadow that every script text starts with (`text_shadow(id, visible)`)
+---@param arg1 any
+---@param arg2 any
+---@return any
+function text_shadow(arg1, arg2) end
 
 --- World and HUD dynamic text, optionally in coloured parts (`spawn_text(id, s, x, y, sz, hex) / spawn_hud_text(...) / set_text(id, s) / set_text_spans(id, [[s, hex], ...]) / text_style(id, sz, hex)`)
 ---@param arg1 any

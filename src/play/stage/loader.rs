@@ -15,11 +15,11 @@ use crate::animations::{
     register_default_sparrow_idle,
 };
 use crate::core::render::texture_quality::{TextureLoad, load_texture};
-use crate::mods::{DiscoveredScript, ModRegistry, ScriptScope};
+use crate::mods::{DataFile, DataFileError, DiscoveredScript, ModRegistry, ScriptScope};
 use crate::utils::constants::STAGES_ASSET_PATH;
 
 use super::paths::{
-    parse_hex_color, read_image_dimensions, resolve_atlas_dir_in, resolve_stage_image_in,
+    parse_hex_color, read_image_dimensions, resolve_atlas_in, resolve_stage_image_in,
 };
 use super::schema::{
     StageAnimKind, StageCharacters, StageCoordMode, StagePropData, parse_stage_json,
@@ -72,23 +72,26 @@ pub struct StageResource {
     pub props: Vec<ResolvedStageProp>,
 }
 
+pub(crate) fn read_stage_json(
+    mods: &ModRegistry,
+    stage_id: &str,
+) -> Result<DataFile, DataFileError> {
+    mods.read_data_file(&[
+        &format!("{STAGES_ASSET_PATH}/{stage_id}/{stage_id}.json"),
+        &format!("stages/{stage_id}/{stage_id}.json"),
+    ])
+}
+
 pub fn begin_stage_load(
     mods: &ModRegistry,
     stage_id: &str,
 ) -> Result<(StageResource, Vec<StagePropData>), String> {
-    let json_path = mods
-        .resolve_file(&format!("{STAGES_ASSET_PATH}/{stage_id}/{stage_id}.json"))
-        .or_else(|| mods.resolve_file(&format!("stages/{stage_id}/{stage_id}.json")))
-        .unwrap_or_else(|| {
-            mods.assets_dir
-                .join(STAGES_ASSET_PATH)
-                .join(stage_id)
-                .join(format!("{stage_id}.json"))
-        });
-
-    let raw_json = fs::read_to_string(&json_path).map_err(|e| {
-        report_missing_file(&json_path, io_reason(&e));
-        format!("failed to read {}: {e}", json_path.display())
+    let DataFile {
+        path: json_path,
+        text: raw_json,
+    } = read_stage_json(mods, stage_id).map_err(|e| {
+        report_missing_file(&e.path, io_reason(&e.source));
+        format!("failed to read {}: {}", e.path.display(), e.source)
     })?;
     let mut parsed = parse_stage_json(stage_id, &raw_json).map_err(|e| {
         report_missing_file(&json_path, format!("invalid stage: {e}"));
@@ -329,10 +332,10 @@ fn load_composite_stage_prop(
     layouts: &mut Assets<TextureAtlasLayout>,
     images: &mut Assets<Image>,
 ) -> Option<StagePropKind> {
-    let dir = resolve_atlas_dir_in(mods, stage_id, file)?;
-    let mut atlas = AnimateAtlas::from_dir(&dir).ok()?;
+    let files = resolve_atlas_in(mods, stage_id, file)?;
+    let mut atlas = AnimateAtlas::load(&files).ok()?;
     let (textures, indices) = crate::play::characters::asset_cache::load_animate_textures_taking(
-        &dir,
+        &files,
         &mut atlas,
         prop.is_pixel,
         mods,

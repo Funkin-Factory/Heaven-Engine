@@ -185,7 +185,6 @@ fn menu_navigation_does_not_leak_entities_or_assets() {
                         .world_mut()
                         .resource_mut::<crate::ui::main_menu::MainMenuState>();
                     menu.sub_screen = sub;
-                    menu.overlay_dirty = true;
                 }
                 for _ in 0..2 {
                     app.update();
@@ -523,9 +522,7 @@ fn exit_to_menu_cleans_shaders_cutscenes_audio_and_subtitles() {
                     prop_name: "testProp".to_string(),
                     aux_path: None,
                 },
-                StagePostOverlayProp {
-                    kind: StagePostOverlayKind::Overlay,
-                },
+                StagePostOverlayProp::new(StagePostOverlayKind::Overlay),
             ))
             .id();
         app.world_mut().entity_mut(cam).insert((

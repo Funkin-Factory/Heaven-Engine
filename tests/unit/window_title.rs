@@ -13,7 +13,7 @@ use crate::play::plugin::setup::load_and_init_scripts;
 use crate::play::scene::PlayState;
 use crate::play::types::PlayStateParams;
 use crate::scripting::ScriptHost;
-use crate::scripting::api::ScriptCommand;
+use crate::scripting::api::{ScriptCommand, ScriptStateSnapshot};
 use crate::scripting::events::{HookKind, ScriptEvent};
 use crate::ui::menu_scripts::{MenuFrame, MenuScriptLook, run_menu_hooks};
 use crate::ui::window_title::{
@@ -267,6 +267,7 @@ function on_story_change(e) clear_window_title() end
     for (ext, code) in [("rhai", rhai), ("lua", lua)] {
         let mut song = Song::load(ext, &[code]);
         let mut look = MenuScriptLook::default();
+        let stage = ScriptStateSnapshot::default();
         let mut frame = MenuFrame {
             state: "freeplay",
             entered: true,
@@ -275,6 +276,7 @@ function on_story_change(e) clear_window_title() end
             story_changed: false,
             dt_s: 1.0 / 60.0,
             results: None,
+            stage: &stage,
         };
         for expected in [Some("My mod - freeplay"), None] {
             for cmd in run_menu_hooks(&mut song.host, &song.mods, &mut song.store, &look, frame) {

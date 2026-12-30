@@ -185,7 +185,7 @@ fn stage_initial_blend_applies_post_and_forward_modes_before_removal() {
 #[test]
 fn stage_composite_rt_size_uses_scaled_bounds_and_fallback() {
     let mut comp = StageCompositeProp {
-        atlas_dir: None,
+        atlas_files: None,
         textures: Vec::new(),
         clips: HashMap::new(),
         bounds_min: [0.0, 0.0],
@@ -208,4 +208,66 @@ fn stage_composite_rt_size_uses_scaled_bounds_and_fallback() {
         compute_stage_composite_rt_size(&comp, [1.0, 1.0]),
         [COMPOSITE_RT_SIZE, COMPOSITE_RT_SIZE]
     );
+}
+
+#[test]
+fn a_blended_prop_draws_only_its_current_atlas_frame() {
+    use crate::play::shaders::stage_blend_post::{OverlayFrame, StageBlendPostUniform};
+
+    let mut state = PlayState::new(PlayStateParams::default());
+    state.phase = PlayPhase::Playing;
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+        .init_asset::<Image>()
+        .init_asset::<TextureAtlasLayout>()
+        .insert_resource(state)
+        .init_resource::<crate::play::shaders::stage_blend_mask::StageOverlayMasks>()
+        .add_systems(Update, sync_stage_blend_post);
+    let camera = app
+        .world_mut()
+        .spawn((Camera2d, bevy::ui::IsDefaultUiCamera))
+        .id();
+    let mut layout = TextureAtlasLayout::new_empty(UVec2::new(200, 100));
+    layout.add_texture(URect::new(0, 0, 1, 1));
+    layout.add_texture(URect::new(50, 0, 150, 40));
+    let layout = app
+        .world_mut()
+        .resource_mut::<Assets<TextureAtlasLayout>>()
+        .add(layout);
+    let mut blend = StagePostOverlayProp::new(StagePostOverlayKind::HardLight);
+    blend.frame = Some(OverlayFrame {
+        center: [300.0, 200.0],
+        rotated: false,
+    });
+    let prop = app
+        .world_mut()
+        .spawn((
+            test_prop_visual("crack"),
+            Sprite::from_atlas_image(Handle::default(), TextureAtlas { layout, index: 1 }),
+            blend,
+        ))
+        .id();
+    let slot = |app: &mut App| {
+        app.update();
+        app.update();
+        let uniform = app.world().get::<StageBlendPostUniform>(camera);
+        uniform.expect("the camera blends the prop").slots[0]
+    };
+
+    let upright = slot(&mut app);
+    assert_eq!(upright.uv, Vec4::new(0.25, 0.0, 0.5, 0.4));
+    assert_eq!(upright.rect, Vec4::new(250.0, 180.0, 100.0, 40.0));
+
+    if let Some(frame) = &mut app
+        .world_mut()
+        .get_mut::<StagePostOverlayProp>(prop)
+        .expect("blended prop")
+        .frame
+    {
+        frame.rotated = true;
+    }
+    let on_its_side = slot(&mut app);
+    assert_eq!(on_its_side.uv, upright.uv);
+    assert_eq!(on_its_side.rect, Vec4::new(280.0, 150.0, 40.0, 100.0));
+    assert_eq!(on_its_side.tint_and_flip.w, 4.0);
 }

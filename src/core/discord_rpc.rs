@@ -520,7 +520,7 @@ pub fn resolve_song_album_rpc(
     let album_meta = album_id.as_deref().and_then(|id| {
         let reg = mods?;
         let rel = format!("ui/freeplay/albums/{id}.json");
-        let raw = reg.read_to_string(&rel).ok()?;
+        let raw = reg.read_to_string_merged(&rel).ok()?;
         serde_json::from_str::<AlbumMetaJson>(&raw).ok()
     });
 

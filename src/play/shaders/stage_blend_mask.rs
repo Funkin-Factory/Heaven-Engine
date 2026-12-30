@@ -15,11 +15,12 @@ use crate::play::PauseOverlayCamera;
 use crate::play::camera::hud::{HudCamera, OverlayCamera};
 use crate::play::characters::behavior::CompositeRtCamera;
 use crate::play::scene::PlayState;
-use crate::play::stage::StagePropVisual;
+use crate::play::stage::{DynamicScriptProp, StagePropVisual};
 use crate::play::types::PlayPhase;
 use crate::ui::{LoadingOverlayCamera, SoundTrayOverlayCamera};
 
 use super::stage_blend_post::{MAX_STAGE_POST_OVERLAYS, StagePostOverlayProp};
+use super::systems::PropCamera;
 
 /// Gap above the overlay's z so the overlay itself (and props on its layer) stay unmasked.
 const MASK_Z_EPSILON: f32 = 1.0e-3;
@@ -78,7 +79,15 @@ pub fn sync_stage_overlay_masks(
     state: Res<PlayState>,
     mut masks: ResMut<StageOverlayMasks>,
     mut images: ResMut<Assets<Image>>,
-    overlays: Query<(&StagePropVisual, &Sprite, &GlobalTransform), With<StagePostOverlayProp>>,
+    overlays: Query<
+        (
+            &StagePropVisual,
+            &Sprite,
+            &GlobalTransform,
+            Option<&DynamicScriptProp>,
+        ),
+        With<StagePostOverlayProp>,
+    >,
     stage_cameras: Query<(&Camera, Option<&RenderLayers>), StageCameraFilter>,
     mut mask_cameras: Query<(Entity, &mut StageOverlayMaskCamera)>,
 ) {
@@ -88,7 +97,8 @@ pub fn sync_stage_overlay_masks(
         active_overlay_zs(
             overlays
                 .iter()
-                .map(|(vis, sprite, tf)| (vis, sprite, tf.translation().z)),
+                .filter(|(vis, _, _, script)| PropCamera::of(vis, *script) == PropCamera::Stage)
+                .map(|(vis, sprite, tf, _)| (vis, sprite, tf.translation().z)),
         )
     };
     let stage = stage_cameras.iter().next();

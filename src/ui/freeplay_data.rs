@@ -10,7 +10,9 @@ use serde::Deserialize;
 use crate::core::missing_assets::{report_missing, report_unresolved};
 use crate::mods::ModRegistry;
 use crate::play::song::difficulty::{DIFFICULTIES, base_difficulty};
-use crate::play::song::{DifficultyChart, chart_notes_from_json, rating, resolve_chart_file};
+use crate::play::song::{
+    DifficultyChart, chart_notes_from_json, rating, read_chart_file, resolve_chart_file,
+};
 use crate::ui::results::data::{
     DEFAULT_PLAYABLE_CHARACTER, PLAYABLE_CHARACTERS_DIR, PlayableCharacterData,
     load_playable_character,
@@ -79,14 +81,14 @@ pub(crate) fn song_ratings(
     charts: &[FreeplayChart],
 ) -> Vec<Option<f64>> {
     let rel = format!("gameplay/songs/{song_id}/chart/notes.json");
-    let Some(path) = resolve_chart_file(mods, song_id, "notes.json") else {
+    if resolve_chart_file(mods, song_id, "notes.json").is_none() {
         report_unresolved(rel, "not found");
         return vec![None; charts.len()];
-    };
-    let raw = match std::fs::read_to_string(&path) {
-        Ok(raw) => raw,
+    }
+    let (path, raw) = match read_chart_file(mods, song_id, "notes.json") {
+        Ok(file) => (file.path, file.text),
         Err(err) => {
-            report_missing(mods.to_asset_server_path(&path), err.to_string());
+            report_missing(mods.to_asset_server_path(&err.path), err.source.to_string());
             return vec![None; charts.len()];
         }
     };
@@ -303,14 +305,14 @@ fn file_id(id: &str) -> Option<&str> {
 /// Reads and parses a Freeplay data file. Missing or broken files are reported in the error
 /// panel: they are referenced from a song or a playable character, so the menu needs them.
 fn load_data<T: for<'de> Deserialize<'de>>(mods: &ModRegistry, rel: &str) -> Option<T> {
-    let Some(path) = mods.resolve_file(rel) else {
+    if mods.resolve_file(rel).is_none() {
         report_unresolved(rel, "not found");
         return None;
-    };
-    let raw = match std::fs::read_to_string(&path) {
-        Ok(raw) => raw,
+    }
+    let (path, raw) = match mods.read_data_file(&[rel]) {
+        Ok(file) => (file.path, file.text),
         Err(err) => {
-            report_missing(mods.to_asset_server_path(&path), err.to_string());
+            report_missing(mods.to_asset_server_path(&err.path), err.source.to_string());
             return None;
         }
     };

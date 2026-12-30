@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::Color;
 
+use crate::core::render::animations::AtlasFiles;
 use crate::mods::ModRegistry;
 use crate::utils::constants::STAGES_ASSET_PATH;
 
@@ -61,21 +62,21 @@ pub fn stage_rel_candidates_for_watch(stage_id: &str, raw: &str) -> Vec<String> 
     stage_rel_candidates(stage_id, raw)
 }
 
-pub fn resolve_atlas_dir_in(mods: &ModRegistry, stage_id: &str, raw: &str) -> Option<PathBuf> {
+pub fn resolve_atlas_in(mods: &ModRegistry, stage_id: &str, raw: &str) -> Option<AtlasFiles> {
     for rel in stage_rel_candidates(stage_id, raw) {
-        if let Some(dir) = mods.resolve_dir(&rel)
-            && dir.join("Animation.json").is_file()
+        if let Some(files) = mods.resolve_atlas(&rel)
+            && files.animation.is_file()
         {
-            return Some(dir);
+            return Some(files);
         }
         let stem = Path::new(&rel)
             .with_extension("")
             .to_string_lossy()
             .replace('\\', "/");
-        if let Some(dir) = mods.resolve_dir(&stem)
-            && dir.join("Animation.json").is_file()
+        if let Some(files) = mods.resolve_atlas(&stem)
+            && files.animation.is_file()
         {
-            return Some(dir);
+            return Some(files);
         }
     }
     None

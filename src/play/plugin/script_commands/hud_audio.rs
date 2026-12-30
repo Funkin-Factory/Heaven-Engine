@@ -3,14 +3,15 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::core::audio::backend::Volume;
+use crate::audio::{PcmSfxAudio, PcmSfxCache};
+use crate::core::audio::backend::{AudioRoute, Volume};
 use bevy::prelude::*;
 use bevy::render::view::window::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 
 use crate::play::hud::health_icon::apply_icon_char_id;
 use crate::scripting::ScriptCommand;
 
-use super::super::hud_audio::{spawn_one_shot, spawn_tagged_sound};
+use super::super::hud_audio::{TaggedScriptSound, spawn_one_shot, spawn_tagged_sound};
 use super::super::{AudioTickParams, ScriptHudAndTextParams, ScriptTickParams};
 
 static SCREENSHOT_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -68,6 +69,95 @@ fn resolve_audio_asset_path(mods: &crate::mods::ModRegistry, path: &str) -> Stri
         }
     }
     path.to_string()
+}
+
+/// The sounds scripts start (`play_sfx`, `play_snd` & co.), in songs and menus.
+#[allow(clippy::too_many_arguments)] // The audio resources of whichever system calls it.
+pub(crate) fn handle_sound_cmd(
+    cmd: &ScriptCommand,
+    commands: &mut Commands,
+    mods: &crate::mods::ModRegistry,
+    asset_server: &AssetServer,
+    route: AudioRoute,
+    tagged_sounds: &mut Query<(Entity, &mut TaggedScriptSound)>,
+    sinks: &mut Query<&mut AudioSink>,
+    audio_sources: &Assets<AudioSource>,
+    pcm_sfx: &mut Assets<PcmSfxAudio>,
+    sfx_cache: &mut PcmSfxCache,
+) {
+    match cmd {
+        ScriptCommand::PlaySfx { path, volume } => {
+            let resolved = resolve_audio_asset_path(mods, path);
+            let handle: Handle<AudioSource> = asset_server.load(resolved);
+            spawn_one_shot(commands, handle, *volume, audio_sources, pcm_sfx, sfx_cache);
+        }
+        ScriptCommand::PlaySound {
+            tag,
+            path,
+            volume,
+            looped,
+            pitch,
+            start_ms,
+        } => {
+            for (ent, tagged) in tagged_sounds.iter() {
+                if tagged.tag == *tag {
+                    commands.entity(ent).try_despawn();
+                }
+            }
+            let resolved = resolve_audio_asset_path(mods, path);
+            let handle: Handle<AudioSource> = asset_server.load(resolved);
+            spawn_tagged_sound(
+                commands,
+                tag,
+                handle,
+                *volume,
+                *looped,
+                *pitch,
+                *start_ms,
+                route,
+                audio_sources,
+                pcm_sfx,
+                sfx_cache,
+            );
+        }
+        ScriptCommand::StopSound(tag) => {
+            for (ent, tagged) in tagged_sounds.iter() {
+                if tagged.tag == *tag {
+                    commands.entity(ent).try_despawn();
+                }
+            }
+        }
+        ScriptCommand::PauseSound { tag, paused } => {
+            for (ent, tagged) in tagged_sounds.iter() {
+                if tagged.tag == *tag
+                    && let Ok(sink) = sinks.get(ent)
+                {
+                    if *paused {
+                        sink.pause();
+                    } else {
+                        sink.play();
+                    }
+                }
+            }
+        }
+        ScriptCommand::SetSoundParam { tag, volume, pitch } => {
+            for (ent, mut tagged) in tagged_sounds.iter_mut() {
+                if tagged.tag == *tag
+                    && let Ok(mut sink) = sinks.get_mut(ent)
+                {
+                    if let Some(v) = volume {
+                        let clamped = v.clamp(0.0, 2.0);
+                        tagged.base_volume = clamped;
+                        sink.set_volume(Volume::Linear(clamped));
+                    }
+                    if let Some(p) = pitch {
+                        sink.set_speed(p.max(0.05));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 pub(super) fn handle_hud_audio_cmd(
@@ -171,82 +261,27 @@ pub(super) fn handle_hud_audio_cmd(
                 &mut audio_res.pcm_sfx,
             );
         }
-        ScriptCommand::PlaySfx { path, volume } => {
-            let resolved = resolve_audio_asset_path(&scripts.mods, path);
-            let handle: Handle<AudioSource> = scripts.asset_server.load(resolved);
-            spawn_one_shot(
+        ScriptCommand::PlaySfx { .. }
+        | ScriptCommand::PlaySound { .. }
+        | ScriptCommand::StopSound(_)
+        | ScriptCommand::PauseSound { .. }
+        | ScriptCommand::SetSoundParam { .. } => {
+            let route = match cmd {
+                ScriptCommand::PlaySound { tag, .. } => audio_res.fx.sound_route(tag),
+                _ => AudioRoute::SFX,
+            };
+            handle_sound_cmd(
+                cmd,
                 commands,
-                handle,
-                *volume,
+                &scripts.mods,
+                &scripts.asset_server,
+                route,
+                &mut hud_texts.tagged_sounds,
+                &mut audio_res.sinks,
                 &audio_res.audio_sources,
                 &mut audio_res.pcm_sfx,
                 &mut audio_res.sfx_cache,
             );
-        }
-        ScriptCommand::PlaySound {
-            tag,
-            path,
-            volume,
-            looped,
-            pitch,
-            start_ms,
-        } => {
-            for (ent, tagged) in &hud_texts.tagged_sounds {
-                if tagged.tag == *tag {
-                    commands.entity(ent).try_despawn();
-                }
-            }
-            let resolved = resolve_audio_asset_path(&scripts.mods, path);
-            let handle: Handle<AudioSource> = scripts.asset_server.load(resolved);
-            spawn_tagged_sound(
-                commands,
-                tag,
-                handle,
-                *volume,
-                *looped,
-                *pitch,
-                *start_ms,
-                audio_res.fx.sound_route(tag),
-                &audio_res.audio_sources,
-                &mut audio_res.pcm_sfx,
-                &mut audio_res.sfx_cache,
-            );
-        }
-        ScriptCommand::StopSound(tag) => {
-            for (ent, tagged) in &hud_texts.tagged_sounds {
-                if tagged.tag == *tag {
-                    commands.entity(ent).try_despawn();
-                }
-            }
-        }
-        ScriptCommand::PauseSound { tag, paused } => {
-            for (ent, tagged) in &hud_texts.tagged_sounds {
-                if tagged.tag == *tag
-                    && let Ok(sink) = audio_res.sinks.get(ent)
-                {
-                    if *paused {
-                        sink.pause();
-                    } else {
-                        sink.play();
-                    }
-                }
-            }
-        }
-        ScriptCommand::SetSoundParam { tag, volume, pitch } => {
-            for (ent, mut tagged) in &mut hud_texts.tagged_sounds {
-                if tagged.tag == *tag
-                    && let Ok(mut sink) = audio_res.sinks.get_mut(ent)
-                {
-                    if let Some(v) = volume {
-                        let clamped = v.clamp(0.0, 2.0);
-                        tagged.base_volume = clamped;
-                        sink.set_volume(Volume::Linear(clamped));
-                    }
-                    if let Some(p) = pitch {
-                        sink.set_speed(p.max(0.05));
-                    }
-                }
-            }
         }
         ScriptCommand::SeekSong(ms) => {
             audio_res.audio.play_from(*ms, &mut audio_res.sinks);

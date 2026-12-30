@@ -1,6 +1,8 @@
+pub(crate) mod attract;
 pub mod bitmap_font;
 pub(crate) mod char_select;
 pub mod controller_setup;
+pub(crate) mod credits;
 pub mod crisp_text;
 pub(crate) mod fps_warning;
 pub mod freeplay;
@@ -13,6 +15,8 @@ pub mod loading;
 pub mod main_menu;
 pub mod menu_scripts;
 pub mod menu_shared;
+pub(crate) mod menu_stage;
+pub(crate) mod menu_video;
 pub(crate) mod mod_menu;
 pub mod options_menu;
 pub mod quick_panel;

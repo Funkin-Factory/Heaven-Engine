@@ -58,7 +58,7 @@ pub fn load_sticker_pack(mods: &ModRegistry, id: &str) -> Option<StickerPackData
         return None;
     }
     let raw = mods
-        .read_to_string(&format!("{STICKER_PACKS_DIR}/{id}.json"))
+        .read_to_string_merged(&format!("{STICKER_PACKS_DIR}/{id}.json"))
         .ok()?;
     match serde_json::from_str(raw.trim_start_matches('\u{feff}')) {
         Ok(pack) => Some(pack),

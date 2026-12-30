@@ -69,6 +69,31 @@ pub struct ScriptPopupStyle {
     pub combo_spacing: Option<f32>,
 }
 
+/// Camera that `shake`, `hud_shake` and `overlay_shake` move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShakeCamera {
+    Stage,
+    Hud,
+    Overlay,
+}
+
+/// A Sparrow sprite of a script on the title screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TitleSprite {
+    pub path: String,
+    /// Top-left corner in screen pixels; `None` for that of the sprite it replaces.
+    pub pos: Option<[f32; 2]>,
+    /// Animation of the sheet; `None` for those of the sprite it replaces.
+    pub prefix: Option<String>,
+}
+
+/// A header with its lines in the credits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreditsEntry {
+    pub header: String,
+    pub lines: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 pub enum ScriptCommand {
     Log {
@@ -151,7 +176,7 @@ pub enum ScriptCommand {
     CameraShake {
         intensity: f32,
         duration_s: f64,
-        hud: bool,
+        camera: ShakeCamera,
     },
     CameraFlash {
         color: [f32; 4],
@@ -273,6 +298,11 @@ pub enum ScriptCommand {
     SetLaneAlpha {
         lane: usize,
         alpha: f32,
+    },
+    /// `receptor_visible`: shows or hides a receptor without touching the notes of its lane.
+    SetReceptorVisible {
+        lane: usize,
+        visible: bool,
     },
     ResetLanes,
     /// `set_mod` / `ease_mod` (`start_beat: None` = now) and `set_mod_at` / `ease_mod_at`.
@@ -818,9 +848,21 @@ pub enum ScriptCommand {
     /// Queues a cutscene timeline (`play::cutscene::timeline`).
     StartCutscene(crate::play::cutscene::timeline::CutsceneSource),
     SkipCutscene,
+    /// `set_text_width`: lines break at `width_px` (`None` for a single line), justified as
+    /// `align`, or as the text's anchor when `None`.
+    SetTextWidth {
+        id: String,
+        width_px: Option<f32>,
+        align: Option<String>,
+    },
     SetTextFont {
         id: String,
         font: String,
+    },
+    /// `text_shadow`: the drop shadow every script text has at first.
+    SetTextShadow {
+        id: String,
+        visible: bool,
     },
     SetDiscordPresence {
         details: String,
@@ -831,6 +873,28 @@ pub enum ScriptCommand {
         small_text: Option<String>,
     },
     ClearDiscordPresence,
+    /// `set_intro_texts`: the only pairs the title picks from; empty for the usual ones.
+    SetIntroTexts(Vec<[String; 2]>),
+    /// `set_title_logo` / `set_title_dancer`: `None` for the game's own.
+    SetTitleLogo(Option<TitleSprite>),
+    SetTitleDancer(Option<TitleSprite>),
+    /// `add_attract_video`: path of the video.
+    AddAttractVideo(String),
+    /// `add_credits_entry`.
+    AddCreditsEntry(CreditsEntry),
+    /// `set_freeplay_new`: NEW tag of a song, or of one of its difficulties.
+    SetFreeplayNew {
+        song_id: String,
+        difficulty: Option<String>,
+        is_new: bool,
+    },
+    /// `set_menu_input`: whether the main menu screens react to the player.
+    SetMenuInput(bool),
+    /// `fade_menu_music`: factor over the menu music and the Freeplay previews.
+    FadeMenuMusic {
+        volume: f32,
+        duration_s: f32,
+    },
     /// Text of the window's title bar; `None` for the engine's own.
     SetWindowTitle(Option<String>),
     // Camera post-process shaders

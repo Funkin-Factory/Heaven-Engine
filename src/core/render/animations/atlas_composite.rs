@@ -797,7 +797,7 @@ fn collect_tick(
                 let first_piece_idx = out.len();
                 if let Some(sub_layers) = find_symbol_layers(atlas, sym) {
                     let dur = layers_duration(sub_layers);
-                    let child_tick = symbol_overrides
+                    let forced = symbol_overrides
                         .and_then(|ov| {
                             ov.get(sym).or_else(|| {
                                 let leaf = sym.rsplit('/').next().unwrap_or(sym);
@@ -805,17 +805,18 @@ fn collect_tick(
                             })
                         })
                         .copied()
-                        .filter(|_| dur > 0)
-                        .map(|f| f.min(dur - 1))
-                        .or_else(|| {
-                            resolve_child_tick(
-                                &elem.loop_mode,
-                                elem.first_frame,
-                                elem.last_frame,
-                                rel_tick,
-                                dur,
-                            )
-                        });
+                        .filter(|_| dur > 0);
+                    let child_tick = match forced {
+                        // Past the last frame there is nothing to draw: this hides the symbol.
+                        Some(frame) => (frame < dur).then_some(frame),
+                        None => resolve_child_tick(
+                            &elem.loop_mode,
+                            elem.first_frame,
+                            elem.last_frame,
+                            rel_tick,
+                            dur,
+                        ),
+                    };
                     if let Some(child_tick) = child_tick {
                         collect_tick(
                             atlas,

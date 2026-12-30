@@ -906,7 +906,6 @@ fn tick_quick_panel_system(
                         }
                         if let Some(ref mut mm) = main_menu {
                             mm.sub_screen = MainMenuSubScreen::FreeplaySelect;
-                            mm.overlay_dirty = true;
                         }
                     }
                     QuickPanelAction::Mods => {
@@ -922,7 +921,6 @@ fn tick_quick_panel_system(
                         }
                         if let Some(ref mut mm) = main_menu {
                             mm.sub_screen = MainMenuSubScreen::Options;
-                            mm.overlay_dirty = true;
                         }
                     }
                     QuickPanelAction::HeavenComposer => match launch_heaven_composer_or_open_repo()

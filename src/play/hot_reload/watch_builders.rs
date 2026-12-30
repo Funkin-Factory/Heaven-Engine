@@ -5,14 +5,15 @@ use std::path::{Path, PathBuf};
 use crate::mods::ModRegistry;
 use crate::play::characters::CharactersResource;
 use crate::play::characters::char_rel_candidates_for_watch;
-use crate::play::characters::loader::LoadedCharacter;
+use crate::play::characters::loader::{LoadedCharacter, read_character_json};
 use crate::play::characters::schema::CharacterData;
 use crate::play::notes::skin::NoteStyle;
 use crate::play::scene::PlayState;
 use crate::play::song::song_asset_path_in;
 use crate::play::stage::StageResource;
+use crate::play::stage::loader::read_stage_json;
 use crate::play::stage::paths::{
-    resolve_atlas_dir_in, resolve_stage_image_in, stage_rel_candidates_for_watch,
+    resolve_atlas_in, resolve_stage_image_in, stage_rel_candidates_for_watch,
 };
 use crate::play::stage::schema::parse_stage_json;
 use crate::scripting::ScriptHost;
@@ -262,12 +263,8 @@ pub(super) fn build_stage_watch(
         }
     }
     // Parse disk JSON directly so unresolved/new/re-targeted prop files are also watched.
-    let json_path = mods
-        .resolve_file(&format!("{STAGES_ASSET_PATH}/{stage_id}/{stage_id}.json"))
-        .or_else(|| mods.resolve_file(&format!("stages/{stage_id}/{stage_id}.json")));
-    if let Some(path) = json_path
-        && let Ok(raw) = fs::read_to_string(&path)
-        && let Ok(parsed) = parse_stage_json(stage_id, &raw)
+    if let Ok(json) = read_stage_json(mods, stage_id)
+        && let Ok(parsed) = parse_stage_json(stage_id, &json.text)
     {
         for prop in parsed.props {
             prop_files.insert(prop.file);
@@ -282,13 +279,13 @@ pub(super) fn build_stage_watch(
         let cands = stage_rel_candidates_for_watch(stage_id, file);
         track_rel_stem_candidates(&mut w, mods, &cands, &["xml"], true);
 
-        if let Some(atlas_dir) = resolve_atlas_dir_in(mods, stage_id, file) {
-            w.track_dir(atlas_dir.clone());
-            w.track_meta(atlas_dir.join("Animation.json"));
-            for i in 1..=MAX_SPRITEMAP_WATCH {
-                w.track_meta(atlas_dir.join(format!("spritemap{i}.json")));
-                let spr = atlas_dir.join(format!("spritemap{i}.png"));
-                w.track_asset(spr.clone(), Some(mods.to_asset_server_path(&spr)));
+        if let Some(atlas) = resolve_atlas_in(mods, stage_id, file) {
+            w.track_dir(atlas.dir);
+            w.track_meta(atlas.animation);
+            for sheet in atlas.sheets {
+                w.track_meta(sheet.json);
+                let path = mods.to_asset_server_path(&sheet.png);
+                w.track_asset(sheet.png, Some(path));
             }
         }
         if let Some(img_path) = resolve_stage_image_in(mods, stage_id, file) {
@@ -303,10 +300,7 @@ pub(super) fn build_stage_watch(
 }
 
 fn read_char_json_data(mods: &ModRegistry, char_id: &str) -> Option<CharacterData> {
-    let json_path = mods
-        .resolve_file(&format!("gameplay/characters/{char_id}/{char_id}.json"))
-        .or_else(|| mods.resolve_file(&format!("characters/{char_id}/{char_id}.json")))?;
-    let raw = fs::read_to_string(json_path).ok()?;
+    let raw = read_character_json(mods, char_id).ok()?.text;
     serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()
 }
 

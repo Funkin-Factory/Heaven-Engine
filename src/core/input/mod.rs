@@ -9,7 +9,8 @@ pub mod scroll;
 pub mod turbo;
 
 pub use controls::{
-    Action, Controls, keycode_aliases, keycode_pref_name, parse_keycode, primary_keycode_name,
+    Action, Controls, collect_key_names, keycode_aliases, keycode_pref_name, parse_keycode,
+    primary_keycode_name,
 };
 pub use cursor::CursorState;
 pub use precise::PreciseInputManager;

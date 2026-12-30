@@ -859,6 +859,17 @@ fn api_snd_playing(ctx: &mut ScriptContext, args: &[ScriptValue]) -> Result<Scri
     ))
 }
 
+fn api_snd_position(ctx: &mut ScriptContext, args: &[ScriptValue]) -> Result<ScriptValue, String> {
+    let tag = arg_str(args, 0)?;
+    Ok(ScriptValue::Float(
+        ctx.snapshot
+            .sound_positions_ms
+            .get(tag)
+            .copied()
+            .unwrap_or(0.0),
+    ))
+}
+
 fn api_end_song(ctx: &mut ScriptContext, _: &[ScriptValue]) -> Result<ScriptValue, String> {
     ctx.commands.push(ScriptCommand::EndSong);
     Ok(ScriptValue::Null)
@@ -1092,6 +1103,7 @@ pub(crate) fn api_entries() -> Vec<ScriptApiEntry> {
         ScriptApiEntry::new(&["resume_snd"], &[1], api_resume_snd),
         ScriptApiEntry::new(&["snd_vol"], &[2], api_snd_vol),
         ScriptApiEntry::new(&["snd_pitch"], &[2], api_snd_pitch),
+        ScriptApiEntry::new(&["snd_position"], &[1], api_snd_position),
         ScriptApiEntry::new(&["snd_playing"], &[1], api_snd_playing),
         ScriptApiEntry::new(&["end_song"], &[0], api_end_song),
         ScriptApiEntry::new(&["restart_song"], &[0], api_restart_song),

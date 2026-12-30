@@ -233,3 +233,20 @@ fn camera_filter_conversions_are_cached_apart_from_sprite_shaders() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_glsl_shader_can_be_named_with_its_extension() {
+    use crate::play::shaders::glsl::names_wgsl_shader;
+
+    let dir = super::temp_path::unique_temp_path("shader-names");
+    std::fs::create_dir_all(dir.join("shaders")).expect("temp dir");
+    std::fs::write(dir.join("shaders/glow.frag"), CHROMATIC).expect("glsl shader");
+    std::fs::write(dir.join("shaders/wave.wesl"), "").expect("wesl shader");
+    let mods = crate::mods::ModRegistry::discover(dir.clone(), dir.join("mods-missing"));
+
+    assert!(!names_wgsl_shader(&mods, "shaders/glow.frag"));
+    assert!(!names_wgsl_shader(&mods, "shaders/glow"));
+    assert!(names_wgsl_shader(&mods, "shaders/wave"));
+    assert!(names_wgsl_shader(&mods, "shaders/wave.wesl"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

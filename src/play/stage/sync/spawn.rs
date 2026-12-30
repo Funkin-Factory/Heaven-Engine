@@ -190,7 +190,7 @@ pub fn spawn_stage_props(commands: &mut Commands, stage: &StageResource) {
                     *bounds_size,
                 );
                 let composite = StageCompositeProp {
-                    atlas_dir: None,
+                    atlas_files: None,
                     textures: textures.clone(),
                     clips: clips.clone(),
                     bounds_min: *bounds_min,

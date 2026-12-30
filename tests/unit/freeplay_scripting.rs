@@ -44,6 +44,7 @@ fn rhai_and_lua_can_customize_freeplay_and_cancel_confirm() {
             set_freeplay_hidden("tutorial", true);
             set_freeplay_text("title", "CUSTOM");
             set_freeplay_text("capsule:bopeebo", "Bop!");
+            set_freeplay_text("week:Bopeebo", "DADDY WKED");
             spawn_freeplay_sprite("badge", "ui/freeplay/interface/clear-box", 10, 20, 0.5, 45);
         }
         fn on_freeplay_confirm(e) {
@@ -101,6 +102,7 @@ fn rhai_and_lua_can_customize_freeplay_and_cancel_confirm() {
             assert!(look.is_freeplay_hidden("tutorial"));
             assert_eq!(look.freeplay_text("title"), Some("CUSTOM"));
             assert_eq!(look.freeplay_text("capsule:bopeebo"), Some("Bop!"));
+            assert_eq!(look.freeplay_text("week:bopeebo"), Some("DADDY WKED"));
             assert!(look.freeplay_sprites.contains_key("badge"));
         } else {
             assert_eq!(look.freeplay_view.as_deref(), Some("vslice"));

@@ -1,4 +1,5 @@
 use std::f32::consts::FRAC_PI_2;
+use std::ops::RangeInclusive;
 
 use crate::core::render::texture_quality::ensure_nearest_sampler;
 use bevy::prelude::*;
@@ -6,7 +7,7 @@ use bevy::prelude::*;
 use crate::animations::{AnimationController, Bopper};
 use crate::play::characters::spawn::CompositeAffine2d;
 use crate::play::scene::PlayState;
-use crate::play::shaders::stage_blend_post::StagePostOverlayProp;
+use crate::play::shaders::stage_blend_post::{OverlayFrame, StagePostOverlayProp};
 use crate::play::types::PlayPhase;
 use crate::utils::conductor::advance_step_range;
 use crate::utils::constants::{SCREEN_HEIGHT, SCREEN_WIDTH};
@@ -24,25 +25,67 @@ use super::{
     StagePropPixelSampler, StagePropVisual, StageSyncState,
 };
 
+/// Camera and clock that stage and script props are drawn with. The menus have no stage camera:
+/// there a prop is placed in screen pixels ([`PropView::menu`]).
+pub(crate) struct PropView {
+    /// Seconds since the last frame for the stage's props, and for those of scripts.
+    pub(crate) dt: f32,
+    pub(crate) script_dt: f32,
+    pub(crate) scroll: [f32; 2],
+    pub(crate) zoom: f32,
+    pub(crate) hud_hidden: bool,
+    /// Song steps passed this frame, for the props that dance.
+    pub(crate) steps: Option<RangeInclusive<i32>>,
+}
+
+impl PropView {
+    pub(crate) fn menu(dt: f32) -> Self {
+        Self {
+            dt,
+            script_dt: dt,
+            scroll: [0.0, 0.0],
+            zoom: 1.0,
+            hud_hidden: false,
+            steps: None,
+        }
+    }
+}
+
+pub(crate) type AnimatedPropsQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut StagePropVisual,
+        &'static mut Sprite,
+        &'static mut Transform,
+        &'static mut Visibility,
+        Option<&'static mut AnimationController>,
+        Option<&'static mut Bopper>,
+        Option<&'static DynamicScriptProp>,
+        Option<&'static StageCompositeProp>,
+        Option<&'static StageAtlasFrameSizes>,
+        Option<&'static mut StagePropPixelSampler>,
+        Option<&'static mut StagePostOverlayProp>,
+        Option<&'static mut CompositeAffine2d>,
+    ),
+>;
+
+pub(crate) type ScriptTextsQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static DynamicScriptText,
+        &'static mut Transform,
+        &'static mut Visibility,
+    ),
+>;
+
 pub fn sync_stage_props(
     time: Res<Time>,
     state: Res<PlayState>,
     mut sync_state: ResMut<StageSyncState>,
     mut images: ResMut<Assets<Image>>,
-    mut animated_props: Query<(
-        &mut StagePropVisual,
-        &mut Sprite,
-        &mut Transform,
-        &mut Visibility,
-        Option<&mut AnimationController>,
-        Option<&mut Bopper>,
-        Option<&DynamicScriptProp>,
-        Option<&StageCompositeProp>,
-        Option<&'static StageAtlasFrameSizes>,
-        Option<&'static mut StagePropPixelSampler>,
-        Option<&'static StagePostOverlayProp>,
-        Option<&'static mut CompositeAffine2d>,
-    )>,
+    mut animated_props: AnimatedPropsQuery,
     mut pieces: StagePiecesQuery,
     mut quads: StageQuadsQuery,
 ) {
@@ -62,17 +105,51 @@ pub fn sync_stage_props(
         dt
     };
     let current_step = state.conductor.current_step;
-    let step_range = advance_step_range(
+    let steps = advance_step_range(
         &mut sync_state.last_step,
         current_step,
         paused,
         state.needs_reset,
     );
 
-    let cam_scroll_x = state.camera.follow_point[0] as f32 - SCREEN_WIDTH * 0.5;
-    let cam_scroll_y = state.camera.follow_point[1] as f32 - SCREEN_HEIGHT * 0.5;
-    let zoom = (state.camera.current_zoom * state.camera.bop_multiplier).max(0.05) as f32;
+    let view = PropView {
+        dt,
+        script_dt: game_over_dt,
+        steps,
+        ..play_view(&state)
+    };
+    draw_props(
+        &view,
+        &mut images,
+        &mut animated_props,
+        &mut pieces,
+        &mut quads,
+    );
+}
 
+/// The stage camera of a song.
+fn play_view(state: &PlayState) -> PropView {
+    PropView {
+        scroll: [
+            state.camera.follow_point[0] as f32 - SCREEN_WIDTH * 0.5,
+            state.camera.follow_point[1] as f32 - SCREEN_HEIGHT * 0.5,
+        ],
+        zoom: (state.camera.current_zoom * state.camera.bop_multiplier).max(0.05) as f32,
+        hud_hidden: state.hud_alpha <= 0.001,
+        ..PropView::menu(0.0)
+    }
+}
+
+/// Moves, animates and places every stage and script prop for `view`.
+pub(crate) fn draw_props(
+    view: &PropView,
+    images: &mut Assets<Image>,
+    animated_props: &mut AnimatedPropsQuery,
+    pieces: &mut StagePiecesQuery,
+    quads: &mut StageQuadsQuery,
+) {
+    let [cam_scroll_x, cam_scroll_y] = view.scroll;
+    let zoom = view.zoom;
     for (
         mut vis,
         mut sprite,
@@ -84,18 +161,25 @@ pub fn sync_stage_props(
         composite_opt,
         frame_sizes_opt,
         sampler_opt,
-        post_ov_opt,
+        mut post_ov_opt,
         mut affine_opt,
-    ) in &mut animated_props
+    ) in animated_props.iter_mut()
     {
-        apply_pixel_sampler(sampler_opt, composite_opt, &sprite.image, &mut images);
-        step_prop_physics(&mut vis, if dyn_opt.is_some() { game_over_dt } else { dt });
+        apply_pixel_sampler(sampler_opt, composite_opt, &sprite.image, images);
+        step_prop_physics(
+            &mut vis,
+            if dyn_opt.is_some() {
+                view.script_dt
+            } else {
+                view.dt
+            },
+        );
 
         let is_hud = dyn_opt.is_some_and(|d| d.hud);
         let is_overlay = vis.overlay;
         let is_cutscene_overlay = is_hud && vis.z_layer >= 50.0;
-        let is_hidden = !vis.visible
-            || (is_hud && !is_overlay && !is_cutscene_overlay && state.hud_alpha <= 0.001);
+        let is_hidden =
+            !vis.visible || (is_hud && !is_overlay && !is_cutscene_overlay && view.hud_hidden);
         let prop_zoom = if is_hud || is_overlay { 1.0 } else { zoom };
         let eff_scroll_x = if is_hud || is_overlay {
             0.0
@@ -114,7 +198,7 @@ pub fn sync_stage_props(
                 match (anim_opt, bopper_opt) {
                     (Some(mut anim), Some(mut bopper)) => {
                         bopper.sync_finished(&anim);
-                        if let Some(steps) = step_range.clone() {
+                        if let Some(steps) = view.steps.clone() {
                             for step in steps {
                                 bopper.on_step_hit(step, &mut anim);
                             }
@@ -148,7 +232,7 @@ pub fn sync_stage_props(
                 };
 
             if is_hidden {
-                hide_composite_prop(composite, &mut pieces, &mut quads);
+                hide_composite_prop(composite, pieces, quads);
                 continue;
             }
 
@@ -164,8 +248,8 @@ pub fn sync_stage_props(
                 eff_scroll_x,
                 eff_scroll_y,
                 prop_zoom,
-                &mut pieces,
-                &mut quads,
+                pieces,
+                quads,
             );
             continue;
         }
@@ -182,7 +266,7 @@ pub fn sync_stage_props(
         let (anim_off, frame_off, anim_flip, rotated, atlas_idx) = match (anim_opt, bopper_opt) {
             (Some(mut anim), Some(mut bopper)) => {
                 bopper.sync_finished(&anim);
-                if let Some(steps) = step_range.clone() {
+                if let Some(steps) = view.steps.clone() {
                     for step in steps {
                         bopper.on_step_hit(step, &mut anim);
                     }
@@ -298,6 +382,19 @@ pub fn sync_stage_props(
             frame_off[1]
         };
 
+        if let Some(post_ov) = post_ov_opt.as_mut() {
+            let frame = atlas_idx.map(|_| OverlayFrame {
+                center: [
+                    world_cx + foff_x * vis.base_scale[0],
+                    world_cy - foff_y * vis.base_scale[1],
+                ],
+                rotated,
+            });
+            if post_ov.frame != frame {
+                post_ov.frame = frame;
+            }
+        }
+
         let bx =
             (screen_cx - SCREEN_WIDTH * 0.5) * prop_zoom + foff_x * vis.base_scale[0] * prop_zoom;
         let by =
@@ -401,18 +498,19 @@ fn wrap_tiled_axis(screen_c: f32, view_extent: f32, tile_world: f32) -> (f32, us
     (half_view + phase, count)
 }
 
-pub fn sync_script_texts(
-    state: Res<PlayState>,
-    mut texts: Query<(&DynamicScriptText, &mut Transform, &mut Visibility)>,
-) {
-    let cam_scroll_x = state.camera.follow_point[0] as f32 - SCREEN_WIDTH * 0.5;
-    let cam_scroll_y = state.camera.follow_point[1] as f32 - SCREEN_HEIGHT * 0.5;
-    let zoom = (state.camera.current_zoom * state.camera.bop_multiplier).max(0.05) as f32;
+pub fn sync_script_texts(state: Res<PlayState>, mut texts: ScriptTextsQuery) {
+    draw_script_texts(&play_view(&state), &mut texts);
+}
 
-    for (txt, mut tf, mut vis) in &mut texts {
+/// Places every script text for `view`.
+pub(crate) fn draw_script_texts(view: &PropView, texts: &mut ScriptTextsQuery) {
+    let [cam_scroll_x, cam_scroll_y] = view.scroll;
+    let zoom = view.zoom;
+
+    for (txt, mut tf, mut vis) in texts.iter_mut() {
         let is_cutscene_overlay = txt.hud && txt.z_layer >= 50.0;
-        let hidden = !txt.visible
-            || (txt.hud && !txt.overlay && !is_cutscene_overlay && state.hud_alpha <= 0.001);
+        let hidden =
+            !txt.visible || (txt.hud && !txt.overlay && !is_cutscene_overlay && view.hud_hidden);
         if hidden {
             set_visibility(&mut vis, Visibility::Hidden);
             continue;

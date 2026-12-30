@@ -208,6 +208,7 @@ impl PlayState {
             text_alphas: self.script_text_alphas.clone(),
             active_sounds: self.script_active_sounds.clone(),
             sound_volumes: self.script_sound_volumes.clone(),
+            sound_positions_ms: self.script_sound_positions_ms.clone(),
             active_notes,
             keys_down: self.script_keys_down.clone(),
             keys_hit: self.script_keys_hit.clone(),

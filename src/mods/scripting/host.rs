@@ -9,7 +9,7 @@ use crate::core::save::SavedScores;
 use crate::mods::{DiscoveredScript, ModRegistry, ModStore};
 
 use super::api::{
-    LogLevel, MAX_CUSTOM_HOOK_DEPTH, PropertyTween, ScriptCommand, ScriptContext,
+    LogLevel, MAX_CUSTOM_HOOK_DEPTH, PropertyTween, ScriptCommand, ScriptContext, ScriptPlayerInfo,
     ScriptStateSnapshot, ScriptTimer, TweenProp, TweenTarget,
 };
 use super::backend::{
@@ -38,6 +38,9 @@ pub struct ScriptHost {
     preferences: UserPreferences,
     /// Saved scores handed to every context; `None` until [`Self::set_save_scores`].
     save_scores: Option<Arc<SavedScores>>,
+    /// Favorites and control keys handed to every context; `None` until
+    /// [`Self::set_player_info`].
+    player_info: Option<Arc<ScriptPlayerInfo>>,
     pub compile_errors: Vec<String>,
     pub runtime_errors: Vec<String>,
     pub diagnostics: Vec<ScriptDiagnostic>,
@@ -66,6 +69,7 @@ impl ScriptHost {
             cached_registry: None,
             preferences: UserPreferences::in_memory(),
             save_scores: None,
+            player_info: None,
             compile_errors: Vec::new(),
             runtime_errors: Vec::new(),
             diagnostics: Vec::new(),
@@ -110,6 +114,15 @@ impl ScriptHost {
 
     pub fn set_save_scores(&mut self, scores: Arc<SavedScores>) {
         self.save_scores = Some(scores);
+    }
+
+    /// The favorites and control keys scripts read, if they were given.
+    pub fn player_info(&self) -> Option<&Arc<ScriptPlayerInfo>> {
+        self.player_info.as_ref()
+    }
+
+    pub fn set_player_info(&mut self, info: Arc<ScriptPlayerInfo>) {
+        self.player_info = Some(info);
     }
 
     pub fn sync_declared_mod_languages(&mut self, mods: &ModRegistry) {
@@ -612,6 +625,9 @@ impl ScriptHost {
         );
         if let Some(scores) = &self.save_scores {
             ctx.save_scores = Arc::clone(scores);
+        }
+        if let Some(info) = &self.player_info {
+            ctx.player_info = Arc::clone(info);
         }
         ctx.title_bar = crate::ui::title_bar::current_title_bar();
         ctx

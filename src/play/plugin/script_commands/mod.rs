@@ -22,11 +22,12 @@ use super::super::shaders::systems::{ShaderScriptCommand, parse_wiggle_effect_ty
 use super::{AudioTickParams, ScriptHudAndTextParams, ScriptTickParams};
 use chars::handle_char_cmd;
 use hud_audio::handle_hud_audio_cmd;
+pub(crate) use hud_audio::handle_sound_cmd;
 pub(crate) use props::ScriptSparrowData;
 use props::build_prop_index_ci;
-pub(crate) use props::handle_prop_cmd;
+pub(crate) use props::{handle_prop_cmd, play_prop_anim, set_prop_anim_paused};
 use skins::handle_skin_cmd;
-use text::handle_text_cmd;
+pub(crate) use text::handle_text_cmd;
 
 pub(super) fn apply_ecs_script_commands(
     commands: &mut Commands,
@@ -129,6 +130,8 @@ pub(super) fn apply_ecs_script_commands(
             | ScriptCommand::SetText { .. }
             | ScriptCommand::SetTextSpans { .. }
             | ScriptCommand::SetTextStyle { .. }
+            | ScriptCommand::SetTextWidth { .. }
+            | ScriptCommand::SetTextShadow { .. }
             | ScriptCommand::SetTextFont { .. } => {
                 handle_text_cmd(
                     cmd,

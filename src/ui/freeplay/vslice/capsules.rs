@@ -16,6 +16,25 @@ const DIFF_LABEL_PATH: &str = "ui/freeplay/interface/freeplay-capsule/difficulty
 const SMALL_NUMBERS_SHEET: &str = "ui/freeplay/interface/freeplay-capsule/numbers-small";
 const BIG_NUMBERS_SHEET: &str = "ui/freeplay/interface/freeplay-capsule/numbers-big";
 const FAVORITE_SHEET: &str = "ui/freeplay/interface/favorite";
+const NEW_SHEET: &str = "ui/freeplay/interface/freeplay-capsule/new";
+/// The character select's locks, eight colours of the same animation.
+const LOCK_SHEET: &str = "ui/character-select/interface/locks";
+const LOCK_PREFIXES: [&str; 8] = [
+    "LOCK FULL 1 instance 1",
+    "LOCK FULL 2 instance 1",
+    "LOCK FULL 2 instance 2",
+    "LOCK FULL 3 instance 1",
+    "LOCK FULL 4 instance 1",
+    "LOCK FULL 4 instance 2",
+    "LOCK FULL 5 instance 1",
+    "LOCK FULL 6 instance 1",
+];
+/// Frames of the lock's `selected` and `clicked` animations, at 24 fps.
+const LOCK_SELECTED_FRAMES: std::ops::Range<usize> = 3..8;
+const LOCK_CLICKED_FRAMES: std::ops::Range<usize> = 8..20;
+/// Centre of the lock in the capsule, where the pixel icon would be, and its scale.
+const LOCK_CENTER: [f32; 2] = [104.0, 66.0];
+const LOCK_SCALE: f32 = 0.65;
 const RANK_BADGE_SHEET: &str = "ui/freeplay/interface/freeplay-capsule/rank-badge";
 
 /// The capsule rank badge sheet's frames per rank.
@@ -36,20 +55,57 @@ impl RankBadgeFrames {
 }
 
 /// Pixel icon of a capsule: `idle` loops at 10 fps; confirming plays `confirm`, then loops
-/// `confirm-hold`.
+/// `confirm-hold`. An icon with a `transition` animation plays it when its capsule is selected,
+/// before `idle`, and backwards when it is left, resting on its first frame.
 #[derive(Component)]
 pub(crate) struct VSliceCapsuleIcon {
-    slot: usize,
+    pub(crate) slot: usize,
     geom: FrameGeom,
     origin: [f32; 2],
     idle: Vec<usize>,
     confirm: Vec<usize>,
     hold: Vec<usize>,
+    transition: Vec<usize>,
+    /// Time into `transition`, and into `idle` once it is over.
+    selected_s: f32,
+}
+
+/// Frames per second of the pixel icons.
+const ICON_FPS: f32 = 10.0;
+
+/// Frame of a capsule icon `selected_s` into being selected: its `transition`, then `idle`.
+pub(crate) fn icon_transition_frame(
+    transition: &[usize],
+    idle: &[usize],
+    selected_s: f32,
+) -> Option<usize> {
+    let step = (selected_s.max(0.0) * ICON_FPS) as usize;
+    transition.get(step).copied().or_else(|| {
+        let idle_step = step.saturating_sub(transition.len());
+        idle.get(idle_step % idle.len().max(1))
+            .or(transition.last())
+            .copied()
+    })
+}
+
+/// Moves the time into `transition` with the capsule selected or not: it plays backwards from
+/// its end, however long `idle` has run.
+pub(crate) fn step_icon_transition(
+    selected_s: f32,
+    transition_len: usize,
+    selected: bool,
+    dt_s: f32,
+) -> f32 {
+    if selected {
+        return selected_s + dt_s;
+    }
+    let end_s = transition_len as f32 / ICON_FPS;
+    (selected_s.min(end_s) - dt_s).max(0.0)
 }
 
 impl VSliceCapsuleIcon {
     fn frame(&self, time_s: f32, confirm_s: Option<f32>) -> Option<usize> {
-        let step = |s: f32| (s.max(0.0) * 10.0) as usize;
+        let step = |s: f32| (s.max(0.0) * ICON_FPS) as usize;
         let looped = |frames: &[usize], n: usize| frames.get(n % frames.len().max(1)).copied();
         confirm_s
             .filter(|_| !self.confirm.is_empty())
@@ -60,7 +116,13 @@ impl VSliceCapsuleIcon {
                         .or_else(|| self.confirm.last().copied())
                 })
             })
-            .or_else(|| looped(&self.idle, step(time_s)))
+            .or_else(|| {
+                if self.transition.is_empty() {
+                    looped(&self.idle, step(time_s))
+                } else {
+                    icon_transition_frame(&self.transition, &self.idle, self.selected_s)
+                }
+            })
     }
 }
 
@@ -92,12 +154,54 @@ pub(crate) struct VSliceCapsuleTitle {
     pub(super) slot: usize,
     pub(super) song_id: Option<String>,
     pub(super) has_rank: bool,
+    pub(super) locked: bool,
 }
 
 /// The visible part of a title too long for its capsule, from the title sheet.
 #[derive(Component)]
 pub(crate) struct VSliceCapsuleTitleClip {
     pub(super) slot: usize,
+}
+
+/// The NEW tag of a capsule (`newText`), looping at 24 fps.
+#[derive(Component)]
+pub(crate) struct VSliceCapsuleNew {
+    origin: [f32; 2],
+    geom: FrameGeom,
+    frames: Vec<usize>,
+}
+
+/// Position of the NEW tag in the capsule.
+const NEW_POS: [f32; 2] = [454.0, 9.0];
+
+/// The lock of a song the player cannot play, in place of its pixel icon.
+#[derive(Component)]
+pub(crate) struct VSliceCapsuleLock {
+    slot: usize,
+    canvas: [f32; 2],
+    geom: FrameGeom,
+    frames: Vec<usize>,
+    /// Time into `selected`, or into `clicked` after the player tried to play the song.
+    anim_s: f32,
+    clicked: bool,
+}
+
+impl VSliceCapsuleLock {
+    fn frame(&self) -> Option<usize> {
+        let clip = if self.clicked {
+            LOCK_CLICKED_FRAMES
+        } else {
+            LOCK_SELECTED_FRAMES
+        };
+        let at = (clip.start + (self.anim_s * 24.0) as usize).min(clip.end - 1);
+        self.frames.get(at).copied()
+    }
+
+    fn center(&self, index: usize) -> Vec3 {
+        let half = [self.canvas[0] * 0.5, self.canvas[1] * 0.5];
+        let pos = [LOCK_CENTER[0] - half[0], LOCK_CENTER[1] - half[1]];
+        self.geom.center(index, pos, half, [LOCK_SCALE; 2], 1.3)
+    }
 }
 
 /// The tight glow around a title (`CapsuleText`'s `GlowFilter`), on every capsule.
@@ -328,6 +432,14 @@ fn capsule_sheet_of(
     sheet
 }
 
+/// Colour of a locked song's title or glow: gray and darkened, as `AdjustColorShader` with
+/// saturation and brightness -100 leaves it.
+pub(crate) fn locked_text_color(color: Color) -> Color {
+    let c = color.to_srgba();
+    let gray = (c.red * 0.309 + c.green * 0.609 + c.blue * 0.082 - 100.0 / 255.0).max(0.0);
+    Color::srgba(gray, gray, gray, c.alpha)
+}
+
 /// Spawns the capsules of `model.list` under the Random one, jumping in from the right edge
 /// (unless the intro is skipped), and their title sheet.
 pub(super) fn spawn_capsules(
@@ -393,6 +505,8 @@ pub(super) fn spawn_capsules(
 
     let fav_sheet = capsule_sheet_of(&mut view.capsule_sheets, assets, FAVORITE_SHEET, None);
     let rank_sheet = capsule_sheet_of(&mut view.capsule_sheets, assets, RANK_BADGE_SHEET, None);
+    let new_sheet = capsule_sheet_of(&mut view.capsule_sheets, assets, NEW_SHEET, None);
+    let lock_sheet = capsule_sheet_of(&mut view.capsule_sheets, assets, LOCK_SHEET, None);
     let small_num_sheet =
         capsule_sheet_of(&mut view.capsule_sheets, assets, SMALL_NUMBERS_SHEET, None);
     let small_digit_map = small_num_sheet
@@ -497,6 +611,11 @@ pub(super) fn spawn_capsules(
             ))
             .id();
 
+        let song = song_opt.and_then(|idx| menu.songs.get(idx));
+        let locked = song.is_some_and(|s| look.is_some_and(|l| l.is_freeplay_locked(&s.id)));
+        // Every sprite of a locked capsule but its lock is gray.
+        let gray = MenuSpriteFx::default().with(SpriteFilter::Grayscale { amount: 1.0 });
+
         if let (Some(sheet), Some(geom)) = (&capsule_sheet, &capsule_geom) {
             let init_idx = view.capsule_unsel_frames.first().copied().unwrap_or(0);
             let cap_sprite = commands
@@ -525,9 +644,11 @@ pub(super) fn spawn_capsules(
                 ))
                 .id();
             commands.entity(root).add_child(cap_sprite);
+            if locked {
+                commands.entity(cap_sprite).insert(gray.clone());
+            }
         }
 
-        let song = song_opt.and_then(|idx| menu.songs.get(idx));
         let chart = song.and_then(|song| {
             model
                 .chart_for(&song.charts, diff)
@@ -570,6 +691,7 @@ pub(super) fn spawn_capsules(
                     slot,
                     song_id: song.map(|s| s.id.clone()),
                     has_rank: rank.is_some(),
+                    locked,
                 },
             ))
             .id();
@@ -607,7 +729,11 @@ pub(super) fn spawn_capsules(
                 }),
                 VSliceCapsuleTitleHalo {
                     slot,
-                    color: glow_color,
+                    color: if locked {
+                        locked_text_color(glow_color)
+                    } else {
+                        glow_color
+                    },
                 },
             ))
             .id();
@@ -617,13 +743,16 @@ pub(super) fn spawn_capsules(
             view.slot_songs.insert(slot, song.id.clone());
 
             // `weekText` (291, 88): the week the song belongs to, scale 0.9.
-            if !song.week_label.text.is_empty() {
+            let week_text = look
+                .and_then(|l| l.freeplay_text(&format!("week:{}", song.id)))
+                .unwrap_or(&song.week_label.text);
+            if !week_text.is_empty() {
                 let offsets = song.week_label.offsets;
                 let week_ent = commands
                     .spawn((
                         vcr_text(
                             &font_week,
-                            song.week_label.text.clone(),
+                            week_text.to_string(),
                             20.0,
                             Color::srgb_u8(0x21, 0x24, 0x2E),
                             Anchor::CENTER,
@@ -640,7 +769,8 @@ pub(super) fn spawn_capsules(
 
             // `PixelatedIcon(160, 35)`: scale 2 around origin x 100.
             let opp = chart.map_or("dad", |c| c.opponent.as_str());
-            let icon_rel = pixel_icon_path(opp, |p| assets.mods.resolve_file(p).is_some());
+            let icon_rel =
+                pixel_icon_path(opp, |p| assets.mods.resolve_file(p).is_some()).filter(|_| !locked);
             let icon_sheet = icon_rel.as_deref().and_then(|rel| {
                 if !view.capsule_sheets.contains_key(rel)
                     && assets.mods.resolve_file(&format!("{rel}.xml")).is_none()
@@ -679,6 +809,8 @@ pub(super) fn spawn_capsules(
                     idle: frames_of(sheet, "idle"),
                     confirm: frames_of(sheet, "confirm"),
                     hold: frames_of(sheet, "confirm-hold"),
+                    transition: frames_of(sheet, "transition"),
+                    selected_s: 0.0,
                     origin,
                     geom,
                 };
@@ -705,6 +837,51 @@ pub(super) fn spawn_capsules(
                 commands.entity(root).add_child(icon_ent);
             }
 
+            if locked && let Some(sheet) = lock_sheet.as_deref() {
+                let prefix = LOCK_PREFIXES.get(slot % LOCK_PREFIXES.len());
+                let lock = VSliceCapsuleLock {
+                    slot,
+                    canvas: sheet.canvas,
+                    geom: FrameGeom::of(sheet),
+                    frames: prefix.map(|p| frames_of(sheet, p)).unwrap_or_default(),
+                    anim_s: 0.0,
+                    clicked: false,
+                };
+                let lock_ent = commands
+                    .spawn((
+                        sheet.sprite(),
+                        Anchor::CENTER,
+                        Transform::from_scale(Vec3::new(LOCK_SCALE, LOCK_SCALE, 1.0)),
+                        Visibility::Hidden,
+                        lock,
+                    ))
+                    .id();
+                commands.entity(root).add_child(lock_ent);
+            }
+
+            // `newText`, for the songs scripts mark (`set_freeplay_new`).
+            if look.is_some_and(|l| l.is_freeplay_new(&song.id, diff))
+                && let Some(sheet) = new_sheet.as_deref()
+            {
+                let new_ent = commands
+                    .spawn((
+                        sheet.sprite(),
+                        Anchor::CENTER,
+                        Transform::from_scale(Vec3::new(0.9, 0.9, 1.0)),
+                        Visibility::Hidden,
+                        VSliceCapsuleNew {
+                            origin: [sheet.canvas[0] * 0.5, sheet.canvas[1] * 0.5],
+                            geom: FrameGeom::of(sheet),
+                            frames: frames_of(sheet, "NEW notif"),
+                        },
+                    ))
+                    .id();
+                commands.entity(root).add_child(new_ent);
+                if locked {
+                    commands.entity(new_ent).insert(gray.clone());
+                }
+            }
+
             // BPM label + small BPM digits.
             if let Some(tex) = &bpm_tex {
                 let bpm_ent = commands
@@ -716,6 +893,9 @@ pub(super) fn spawn_capsules(
                     ))
                     .id();
                 commands.entity(root).add_child(bpm_ent);
+                if locked {
+                    commands.entity(bpm_ent).insert(gray.clone());
+                }
             }
             if let (Some(sheet), Some(geom)) = (&small_num_sheet, &small_geom) {
                 let bpm_val = chart.map_or(100, |c| c.bpm.round().clamp(0.0, 999.0) as u32);
@@ -746,6 +926,9 @@ pub(super) fn spawn_capsules(
                         ))
                         .id();
                     commands.entity(root).add_child(digit_ent);
+                    if locked {
+                        commands.entity(digit_ent).insert(gray.clone());
+                    }
                 }
             }
 
@@ -760,6 +943,9 @@ pub(super) fn spawn_capsules(
                     ))
                     .id();
                 commands.entity(root).add_child(lbl_ent);
+                if locked {
+                    commands.entity(lbl_ent).insert(gray.clone());
+                }
             }
             if let (Some(sheet), Some(geom)) = (&big_num_sheet, &big_geom) {
                 let rating = model.song_rating(song, diff).unwrap_or(0).clamp(0, 99) as u32;
@@ -791,6 +977,9 @@ pub(super) fn spawn_capsules(
                         ))
                         .id();
                     commands.entity(root).add_child(r_ent);
+                    if locked {
+                        commands.entity(r_ent).insert(gray.clone());
+                    }
                     // `sync_vslice_rating_images` shows a script's image in its place.
                     let image_ent = commands
                         .spawn((
@@ -891,7 +1080,11 @@ pub(super) fn spawn_capsules(
                                 z,
                             ))
                             .with_scale(Vec3::new(0.9, 0.9, 1.0)),
-                            fx,
+                            if locked {
+                                fx.with(SpriteFilter::Grayscale { amount: 1.0 })
+                            } else {
+                                fx
+                            },
                             VSliceCapsuleRank { slot, z },
                         ))
                         .id();
@@ -1078,9 +1271,10 @@ pub(crate) fn animate_vslice_capsules(
 /// Plays the capsules' pixel icons (`PixelatedIcon`) and favourite hearts.
 #[allow(clippy::type_complexity)] // Disjoint Bevy queries over the capsule parts.
 pub(crate) fn animate_vslice_capsule_icons(
+    time: Res<Time>,
     view: Res<VSliceFreeplayView>,
     save: Option<Res<GameSave>>,
-    mut icons: Query<(&VSliceCapsuleIcon, &mut Sprite, &mut Transform)>,
+    mut icons: Query<(&mut VSliceCapsuleIcon, &mut Sprite, &mut Transform)>,
     mut favs: Query<
         (
             &VSliceCapsuleFav,
@@ -1094,8 +1288,14 @@ pub(crate) fn animate_vslice_capsule_icons(
     if !view.open {
         return;
     }
-    for (icon, mut sprite, mut tf) in &mut icons {
-        let confirm_s = view.confirm_s.filter(|_| icon.slot == view.selected_slot);
+    let dt_s = time.delta_secs().min(0.1);
+    for (mut icon, mut sprite, mut tf) in &mut icons {
+        let selected = icon.slot == view.selected_slot;
+        if !icon.transition.is_empty() {
+            icon.selected_s =
+                step_icon_transition(icon.selected_s, icon.transition.len(), selected, dt_s);
+        }
+        let confirm_s = view.confirm_s.filter(|_| selected);
         let Some(index) = icon.frame(view.screen_time_s, confirm_s) else {
             continue;
         };
@@ -1143,5 +1343,64 @@ pub(crate) fn animate_vslice_capsule_icons(
         let z = if fav.blurred { 1.2 } else { 1.25 };
         tf.translation = fav.geom.center(index, fav.pos, origin, scale, z);
         tf.scale = Vec3::new(scale[0], scale[1], 1.0);
+    }
+}
+
+/// Plays the NEW tags and the locks; the lock of a song the player tried to play shakes.
+#[allow(clippy::type_complexity)] // Disjoint Bevy queries over the capsule parts.
+pub(crate) fn animate_vslice_capsule_tags(
+    time: Res<Time>,
+    view: Res<VSliceFreeplayView>,
+    mut model: ResMut<FreeplayModel>,
+    mut tags: Query<(
+        &VSliceCapsuleNew,
+        &mut Sprite,
+        &mut Transform,
+        &mut Visibility,
+    )>,
+    mut locks: Query<
+        (
+            &mut VSliceCapsuleLock,
+            &mut Sprite,
+            &mut Transform,
+            &mut Visibility,
+        ),
+        Without<VSliceCapsuleNew>,
+    >,
+) {
+    if !view.open {
+        return;
+    }
+    let step = (view.screen_time_s * 24.0) as usize;
+    for (tag, mut sprite, mut tf, mut vis) in &mut tags {
+        let Some(&index) = tag.frames.get(step % tag.frames.len().max(1)) else {
+            continue;
+        };
+        if let Some(atlas) = sprite.texture_atlas.as_mut() {
+            atlas.index = index;
+        }
+        tf.translation = tag.geom.center(index, NEW_POS, tag.origin, [0.9, 0.9], 1.1);
+        *vis = Visibility::Inherited;
+    }
+    if locks.is_empty() {
+        return;
+    }
+    let tried = model.locked_accept.take();
+    let dt_s = time.delta_secs().min(0.1);
+    for (mut lock, mut sprite, mut tf, mut vis) in &mut locks {
+        if tried.is_some() && tried.as_ref() == view.slot_songs.get(&lock.slot) {
+            lock.clicked = true;
+            lock.anim_s = 0.0;
+        } else {
+            lock.anim_s += dt_s;
+        }
+        let Some(index) = lock.frame() else {
+            continue;
+        };
+        if let Some(atlas) = sprite.texture_atlas.as_mut() {
+            atlas.index = index;
+        }
+        tf.translation = lock.center(index);
+        *vis = Visibility::Inherited;
     }
 }

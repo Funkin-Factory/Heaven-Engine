@@ -1,4 +1,5 @@
 use crate::core::audio::backend::prelude::*;
+use crate::utils::constants::MS_PER_SEC;
 use std::collections::BTreeMap;
 
 use crate::core::audio::backend::AudioSinkPlayback;
@@ -147,14 +148,19 @@ fn sync_script_entity_maps(
 
     state.script_active_sounds.clear();
     state.script_sound_volumes.clear();
+    state.script_sound_positions_ms.clear();
     for (ent, tagged) in &hud_texts.tagged_sounds {
         state
             .script_sound_volumes
             .insert(tagged.tag.clone(), tagged.base_volume);
-        let sink = sinks
-            .get(ent)
-            .ok()
-            .map(|sink| (sink.is_paused(), sink.empty()));
+        let sink = sinks.get(ent).ok();
+        if let Some(sink) = sink {
+            state.script_sound_positions_ms.insert(
+                tagged.tag.clone(),
+                sink.position().as_secs_f64() * MS_PER_SEC,
+            );
+        }
+        let sink = sink.map(|sink| (sink.is_paused(), sink.empty()));
         let load_failed = sink.is_none()
             && matches!(
                 scripts.asset_server.load_state(tagged.source),

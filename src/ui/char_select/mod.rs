@@ -23,8 +23,6 @@ pub(crate) mod model;
 
 pub(crate) mod veil;
 
-mod video;
-
 use crate::animations::BaseAnimationData;
 use crate::core::audio::backend::{
     AudioPlayer, AudioSource, PlaybackMode, PlaybackSettings, Volume,
@@ -39,6 +37,7 @@ use crate::ui::freeplay_data::PlayableCharacters;
 use crate::ui::genesis_style::{flx, load_menu_image, png_size};
 use crate::ui::main_menu::{MainMenuState, MainMenuSubScreen};
 use crate::ui::menu_shared::{ActiveScene, AppScene, MenuSharedState, play_menu_sfx};
+use crate::ui::menu_video::MenuVideo;
 use crate::ui::results::data::{CharSelectSpriteData, strip_library};
 use crate::ui::sprite_fx::MenuSpriteFx;
 use crate::utils::easing::EaseKind;
@@ -55,7 +54,6 @@ use model::{
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use veil::CharSelectVeil;
-use video::IntroVideo;
 const DIR: &str = "ui/character-select";
 const INTERFACE_DIR: &str = "ui/character-select/interface";
 const MUSIC_PATH: &str = "ui/character-select/stay-funky/stay-funky.ogg";
@@ -194,7 +192,7 @@ struct Scene {
     halo: Vec<([f32; 2], Actor)>,
     halo_slot: Option<usize>,
     nametag: Option<Nametag>,
-    video: Option<IntroVideo>,
+    video: Option<MenuVideo>,
     static_noise: Option<Entity>,
 }
 

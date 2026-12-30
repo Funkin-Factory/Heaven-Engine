@@ -4,6 +4,7 @@ use bevy::prelude::KeyCode;
 
 use crate::utils::constants::{
     DEFAULT_CAMERA_ANGLE_DEG, DEFAULT_CAMERA_ZOOM, DEFAULT_DIFFICULTY, DEFAULT_VARIATION,
+    SCREEN_HEIGHT, SCREEN_WIDTH,
 };
 use crate::utils::easing::EaseKind;
 
@@ -395,6 +396,43 @@ impl LinearTween {
     }
 }
 
+/// A camera shake in progress.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CameraShake {
+    /// Largest offset, as a part of the screen's size.
+    pub intensity: f32,
+    pub timer_s: f64,
+    pub offset: [f32; 2],
+}
+
+impl CameraShake {
+    /// Picks the next offset, back to the centre when the time is over.
+    pub(crate) fn step(&mut self, elapsed_s: f64, seed: &mut u64) {
+        if self.timer_s <= 0.0 {
+            return;
+        }
+        self.timer_s = (self.timer_s - elapsed_s).max(0.0);
+        if self.timer_s == 0.0 {
+            *self = Self::default();
+            return;
+        }
+        let (x, y) = next_shake_pair(seed);
+        let reach = self.intensity.max(0.0);
+        self.offset = [x * reach * SCREEN_WIDTH, y * reach * SCREEN_HEIGHT];
+    }
+}
+
+fn next_shake_pair(seed: &mut u64) -> (f32, f32) {
+    let mut step = || {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        let bits = ((*seed >> 40) as f32) / ((1_u32 << 24) as f32);
+        bits * 2.0 - 1.0
+    };
+    (step(), step())
+}
+
 #[derive(Debug, Clone)]
 pub struct CameraState {
     pub follow_point: [f64; 2],
@@ -418,12 +456,9 @@ pub struct CameraState {
     pub hud_angle_deg: f32,
     /// `set_hud_pos`: HUD layer offset in screen pixels (x right, y down, like Flixel `camHUD.x/y`).
     pub hud_offset: [f32; 2],
-    pub shake_intensity: f32,
-    pub shake_timer_s: f64,
-    pub shake_offset: [f32; 2],
-    pub hud_shake_intensity: f32,
-    pub hud_shake_timer_s: f64,
-    pub hud_shake_offset: [f32; 2],
+    pub shake: CameraShake,
+    pub hud_shake: CameraShake,
+    pub overlay_shake: CameraShake,
     pub shake_seed: u64,
     pub flash_color: [f32; 4],
     pub flash_timer_s: f64,
@@ -474,12 +509,9 @@ impl Default for CameraState {
             angle_deg: DEFAULT_CAMERA_ANGLE_DEG,
             hud_angle_deg: DEFAULT_CAMERA_ANGLE_DEG,
             hud_offset: [0.0, 0.0],
-            shake_intensity: 0.0,
-            shake_timer_s: 0.0,
-            shake_offset: [0.0, 0.0],
-            hud_shake_intensity: 0.0,
-            hud_shake_timer_s: 0.0,
-            hud_shake_offset: [0.0, 0.0],
+            shake: CameraShake::default(),
+            hud_shake: CameraShake::default(),
+            overlay_shake: CameraShake::default(),
             shake_seed: 0x9E37_79B9_7F4A_7C15,
             flash_color: [1.0, 1.0, 1.0, 0.0],
             flash_timer_s: 0.0,

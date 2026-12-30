@@ -42,6 +42,7 @@ impl Plugin for FreeplayPlugin {
                     vslice::animate_vslice_capsules,
                     vslice::animate_vslice_titles,
                     vslice::animate_vslice_capsule_icons,
+                    vslice::animate_vslice_capsule_tags,
                     vslice::animate_vslice_album,
                     vslice::animate_vslice_difficulty,
                     vslice::animate_vslice_rank,

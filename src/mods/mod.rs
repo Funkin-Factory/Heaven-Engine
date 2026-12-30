@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 pub mod android_storage;
+mod json_patch;
 pub mod loader;
 pub mod manifest;
 pub mod mod_list;
@@ -24,4 +25,4 @@ pub use manifest::{ModAuthor, ModDependencyEntry, ModError, ModManifest};
 pub use mod_list::{InstalledMod, ModList};
 pub use store::ModStore;
 #[allow(unused_imports)]
-pub use vfs::{LoadedMod, ModRegistry};
+pub use vfs::{DataFile, DataFileError, LoadedMod, ModRegistry};

@@ -2,13 +2,12 @@
 //! background thread while the screen's intro plays) and Sparrow sheets.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
 
 use crate::animations::BaseAnimationData;
-use crate::animations::animate_atlas::AnimateAtlas;
+use crate::animations::animate_atlas::{AnimateAtlas, AtlasFiles};
 use crate::animations::atlas_composite::{
     CompositeClip, FlxAnimateTransformParams, build_composite_clip, compose_flx_piece_bevy_affine,
     flixel_whole_bounds, modulate_color, sample_default_composite_clip,
@@ -171,11 +170,11 @@ impl LoadedAtlas {
 }
 
 pub(crate) fn load_atlas(
-    dir: PathBuf,
+    files: impl Into<AtlasFiles>,
     labels: Vec<String>,
     scales: Vec<SymbolScale>,
 ) -> Option<LoadedAtlas> {
-    let mut atlas = match AnimateAtlas::from_dir(&dir) {
+    let mut atlas = match AnimateAtlas::load(&files.into()) {
         Ok(atlas) => atlas,
         Err(err) => {
             warn!("[Results] {err}");
@@ -430,8 +429,8 @@ impl CharacterAnim {
             Some(path) if data.is_sparrow() => {
                 spawn_sparrow(commands, mods, asset_server, layouts, path, &data, z)
             }
-            Some(path) => match mods.resolve_dir(path) {
-                Some(dir) => {
+            Some(path) => match mods.resolve_atlas(path) {
+                Some(files) => {
                     let mut labels = vec![start_label.clone()];
                     if let OnFinish::LoopLabel(label) = &on_finish {
                         labels.push(label.clone());
@@ -444,7 +443,7 @@ impl CharacterAnim {
                     let scales = data.symbol_scales.clone();
                     Body::Loading(
                         AsyncComputeTaskPool::get()
-                            .spawn(async move { load_atlas(dir, labels, scales) }),
+                            .spawn(async move { load_atlas(files, labels, scales) }),
                     )
                 }
                 None => {
@@ -552,12 +551,12 @@ impl CharacterAnim {
             self.body = Body::Failed;
             return;
         };
-        let Some(dir) = self.data.asset_path().and_then(|p| mods.resolve_dir(p)) else {
+        let Some(files) = self.data.asset_path().and_then(|p| mods.resolve_atlas(p)) else {
             self.body = Body::Failed;
             return;
         };
         let (textures, _) = crate::play::characters::asset_cache::load_animate_textures_taking(
-            &dir,
+            &files,
             &mut loaded.atlas,
             false,
             mods,

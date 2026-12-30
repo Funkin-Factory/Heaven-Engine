@@ -12,7 +12,7 @@ use bevy::tasks::{AsyncComputeTaskPool, Task};
 
 use crate::animations::BaseAnimationData;
 use crate::animations::SparrowAtlas;
-use crate::animations::animate_atlas::{AnimateAtlas, AnimateTimelineLayer};
+use crate::animations::animate_atlas::{AnimateAtlas, AnimateTimelineLayer, AtlasFiles};
 use crate::animations::atlas_composite::{
     CompositeClip, CompositePiece, FlxAnimateTransformParams, build_composite_clip,
     compose_flx_piece_bevy_affine, flixel_whole_bounds, modulate_color,
@@ -125,10 +125,12 @@ impl SheetSource {
         }
     }
 
-    fn dir(&self, mods: &ModRegistry) -> Option<PathBuf> {
+    fn atlas(&self, mods: &ModRegistry) -> Option<AtlasFiles> {
         match &self.root {
-            Some(root) => Some(root.join(&self.path)).filter(|dir| dir.is_dir()),
-            None => mods.resolve_dir(&self.path),
+            Some(root) => Some(root.join(&self.path))
+                .filter(|dir| dir.is_dir())
+                .map(AtlasFiles::from),
+            None => mods.resolve_atlas(&self.path),
         }
     }
 }
@@ -189,7 +191,7 @@ pub(crate) fn image_settled(asset_server: &AssetServer, image: &Handle<Image>) -
 
 /// An Animate atlas parsed on the background thread.
 pub(crate) struct ParsedAtlas {
-    dir: PathBuf,
+    files: AtlasFiles,
     atlas: AnimateAtlas,
     clips: HashMap<String, CompositeClip>,
     bounds: ([f32; 2], [f32; 2]),
@@ -210,12 +212,13 @@ impl ParsedAtlas {
 }
 
 pub(crate) fn parse_atlas(
-    dir: PathBuf,
+    files: impl Into<AtlasFiles>,
     animations: &[BaseAnimationData],
     tint_layer: Option<&str>,
     symbol_scales: &[SymbolScale],
 ) -> Option<ParsedAtlas> {
-    let mut atlas = match AnimateAtlas::from_dir(&dir) {
+    let files = files.into();
+    let mut atlas = match AnimateAtlas::load(&files) {
         Ok(atlas) => atlas,
         Err(err) => {
             warn!("[CharSelect] {err}");
@@ -238,9 +241,14 @@ pub(crate) fn parse_atlas(
             clips.insert(anim.name.clone(), clip);
         }
     }
-    let styles = piece_styles(&atlas, &indices, &blended_symbols(&dir), tint_layer);
+    let styles = piece_styles(
+        &atlas,
+        &indices,
+        &blended_symbols(&files.animation),
+        tint_layer,
+    );
     Some(ParsedAtlas {
-        dir,
+        files,
         atlas,
         clips,
         bounds,
@@ -248,14 +256,11 @@ pub(crate) fn parse_atlas(
     })
 }
 
-/// Symbols that some instance draws with a blend mode, read from `Animation.json`.
-fn blended_symbols(dir: &Path) -> Vec<(String, PieceStyle)> {
-    let Some(json) = std::fs::read_to_string(dir.join("Animation.json"))
-        .ok()
-        .and_then(|raw| {
-            serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')).ok()
-        })
-    else {
+/// Symbols that some instance draws with a blend mode, read from its `Animation.json`.
+fn blended_symbols(animation: &Path) -> Vec<(String, PieceStyle)> {
+    let Some(json) = std::fs::read_to_string(animation).ok().and_then(|raw| {
+        serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')).ok()
+    }) else {
         return Vec::new();
     };
     let mut found = Vec::new();
@@ -357,7 +362,7 @@ impl ActorLoad {
                 }
             };
         }
-        let Some(dir) = source.dir(mods) else {
+        let Some(files) = source.atlas(mods) else {
             report_unresolved(source.path, "atlas not found");
             return Self::Failed;
         };
@@ -365,7 +370,7 @@ impl ActorLoad {
         Self::Loading(
             AsyncComputeTaskPool::get().spawn(async move {
                 parse_atlas(
-                    dir,
+                    files,
                     &source.animations,
                     source.tint_layer,
                     &source.symbol_scales,
@@ -394,7 +399,7 @@ impl ActorLoad {
             return;
         };
         let (textures, _) = crate::play::characters::asset_cache::load_animate_textures_taking(
-            &parsed.dir,
+            &parsed.files,
             &mut parsed.atlas,
             *pixel_art,
             mods,

@@ -103,6 +103,34 @@ impl Default for Controls {
     }
 }
 
+/// Control names of `ctrl_down` & co. and `control_key`, by action.
+const ACTION_NAMES: &[(Action, &[&str])] = &[
+    (Action::NoteLeft, &["NOTE_LEFT"]),
+    (Action::NoteDown, &["NOTE_DOWN"]),
+    (Action::NoteUp, &["NOTE_UP"]),
+    (Action::NoteRight, &["NOTE_RIGHT"]),
+    (Action::UiLeft, &["UI_LEFT", "LEFT"]),
+    (Action::UiDown, &["UI_DOWN", "DOWN"]),
+    (Action::UiUp, &["UI_UP", "UP"]),
+    (Action::UiRight, &["UI_RIGHT", "RIGHT"]),
+    (Action::Accept, &["ACCEPT"]),
+    (Action::Back, &["BACK"]),
+    (Action::Pause, &["PAUSE"]),
+    (Action::Reset, &["RESET"]),
+    (Action::CutsceneAdvance, &["CUTSCENE_ADVANCE"]),
+    (Action::VolumeUp, &["VOLUME_UP"]),
+    (Action::VolumeDown, &["VOLUME_DOWN"]),
+    (Action::VolumeMute, &["VOLUME_MUTE"]),
+    (Action::WindowFullscreen, &["FULLSCREEN"]),
+    (Action::WindowScreenshot, &["SCREENSHOT"]),
+    (Action::FreeplayLeft, &["FREEPLAY_LEFT"]),
+    (Action::FreeplayRight, &["FREEPLAY_RIGHT"]),
+    (Action::FreeplayFavorite, &["FREEPLAY_FAVORITE"]),
+    (Action::FreeplayCharSelect, &["FREEPLAY_CHAR_SELECT"]),
+    (Action::ReloadMods, &["RELOAD_MODS"]),
+    (Action::DebugDisplay, &["DEBUG_DISPLAY"]),
+];
+
 impl Controls {
     pub fn set_keyboard_scheme(&mut self, scheme: KeyboardScheme) {
         self.scheme = scheme;
@@ -138,6 +166,10 @@ impl Controls {
         self.bind_keys(Action::WindowScreenshot, vec![KeyCode::F3]);
         self.bind_keys(Action::ReloadMods, vec![KeyCode::F5]);
         self.bind_keys(Action::DebugDisplay, vec![KeyCode::F6]);
+        self.bind_keys(Action::FreeplayLeft, vec![KeyCode::KeyQ]);
+        self.bind_keys(Action::FreeplayRight, vec![KeyCode::KeyE]);
+        self.bind_keys(Action::FreeplayFavorite, vec![KeyCode::KeyF]);
+        self.bind_keys(Action::FreeplayCharSelect, vec![KeyCode::Tab]);
 
         match scheme {
             KeyboardScheme::Solo => {
@@ -247,32 +279,32 @@ impl Controls {
         .any(|action| self.keys_for(*action).contains(&key))
     }
 
+    /// Name of the key to show for each control, by control name: `Enter` and `Escape` for
+    /// accepting and going back when they are bound, else the first key.
+    pub fn key_names(&self) -> std::collections::BTreeMap<String, String> {
+        let mut out = std::collections::BTreeMap::new();
+        for (action, names) in ACTION_NAMES {
+            let keys = self.keys_for(*action);
+            let preferred = match action {
+                Action::Accept => Some(KeyCode::Enter),
+                Action::Back => Some(KeyCode::Escape),
+                _ => None,
+            }
+            .filter(|key| keys.contains(key));
+            let Some(key) = preferred.or_else(|| keys.first().copied()) else {
+                continue;
+            };
+            for name in *names {
+                out.insert((*name).to_string(), primary_keycode_name(key));
+            }
+        }
+        out
+    }
+
     pub fn collect_active_names(
         &self,
         input: &ButtonInput<KeyCode>,
     ) -> (Vec<String>, Vec<String>, Vec<String>) {
-        const ACTION_NAMES: &[(Action, &[&str])] = &[
-            (Action::NoteLeft, &["NOTE_LEFT"]),
-            (Action::NoteDown, &["NOTE_DOWN"]),
-            (Action::NoteUp, &["NOTE_UP"]),
-            (Action::NoteRight, &["NOTE_RIGHT"]),
-            (Action::UiLeft, &["UI_LEFT", "LEFT"]),
-            (Action::UiDown, &["UI_DOWN", "DOWN"]),
-            (Action::UiUp, &["UI_UP", "UP"]),
-            (Action::UiRight, &["UI_RIGHT", "RIGHT"]),
-            (Action::Accept, &["ACCEPT"]),
-            (Action::Back, &["BACK"]),
-            (Action::Pause, &["PAUSE"]),
-            (Action::Reset, &["RESET"]),
-            (Action::CutsceneAdvance, &["CUTSCENE_ADVANCE"]),
-            (Action::VolumeUp, &["VOLUME_UP"]),
-            (Action::VolumeDown, &["VOLUME_DOWN"]),
-            (Action::VolumeMute, &["VOLUME_MUTE"]),
-            (Action::WindowFullscreen, &["FULLSCREEN"]),
-            (Action::WindowScreenshot, &["SCREENSHOT"]),
-            (Action::ReloadMods, &["RELOAD_MODS"]),
-            (Action::DebugDisplay, &["DEBUG_DISPLAY"]),
-        ];
         let mut down = Vec::new();
         let mut hit = Vec::new();
         let mut up = Vec::new();
@@ -289,6 +321,24 @@ impl Controls {
         }
         (down, hit, up)
     }
+}
+
+/// Names of the pressed, just pressed and just released keys, for `key_down` & co.
+pub fn collect_key_names(input: &ButtonInput<KeyCode>) -> (Vec<String>, Vec<String>, Vec<String>) {
+    (
+        input
+            .get_pressed()
+            .flat_map(|k| keycode_aliases(*k))
+            .collect(),
+        input
+            .get_just_pressed()
+            .flat_map(|k| keycode_aliases(*k))
+            .collect(),
+        input
+            .get_just_released()
+            .flat_map(|k| keycode_aliases(*k))
+            .collect(),
+    )
 }
 
 pub fn primary_keycode_name(key: KeyCode) -> String {

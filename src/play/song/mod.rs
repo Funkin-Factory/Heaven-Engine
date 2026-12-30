@@ -7,16 +7,14 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 use std::collections::HashMap;
 use std::fmt;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bevy::prelude::Resource;
-use heaven_app::resolve_assets_dir;
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
 
-use crate::core::missing_assets::report_missing;
-use crate::mods::ModRegistry;
+use crate::core::missing_assets::{io_reason, report_missing};
+use crate::mods::{DataFile, DataFileError, ModRegistry};
 use crate::play::hud::subtitles::{
     SubtitleConfig, SubtitleConfigPatch, SubtitleCue, parse_subtitles_auto,
 };
@@ -50,13 +48,6 @@ impl Default for SongSelection {
     }
 }
 
-pub fn song_root_dir(song_id: &str) -> PathBuf {
-    resolve_assets_dir()
-        .join("gameplay")
-        .join("songs")
-        .join(song_id)
-}
-
 pub fn song_asset_path(song_id: &str, file: &str) -> String {
     format!("gameplay/songs/{song_id}/song/{file}")
 }
@@ -82,16 +73,10 @@ pub fn list_song_difficulties_in(
     song_id: &str,
     current_difficulty: &str,
 ) -> Vec<String> {
-    let meta_path = mods
-        .resolve_file(&format!("gameplay/songs/{song_id}/chart/meta.json"))
-        .or_else(|| mods.resolve_file(&format!("songs/{song_id}/chart/meta.json")))
-        .or_else(|| mods.resolve_file(&format!("songs/{song_id}/meta.json")))
-        .unwrap_or_else(|| song_root_dir(song_id).join("chart").join("meta.json"));
-
-    let Ok(meta_raw) = fs::read_to_string(&meta_path) else {
+    let Ok(meta_file) = read_chart_file(mods, song_id, "meta.json") else {
         return vec![current_difficulty.to_string()];
     };
-    let Ok(meta) = serde_json::from_str::<SongMetaFile>(&meta_raw) else {
+    let Ok(meta) = serde_json::from_str::<SongMetaFile>(&meta_file.text) else {
         return vec![current_difficulty.to_string()];
     };
     song_difficulties_for_switch(meta.difficulties.keys(), current_difficulty)
@@ -130,33 +115,23 @@ pub fn load_song_chart_in(
     difficulty: &str,
     variation: &str,
 ) -> Result<SongChart, String> {
-    // Where the base game would have the song: the registry's own assets folder.
-    let base_song_dir = mods.assets_dir.join("gameplay").join("songs").join(song_id);
-    let meta_path = resolve_chart_file(mods, song_id, "meta.json")
-        .unwrap_or_else(|| base_song_dir.join("chart").join("meta.json"));
-    let notes_path = resolve_chart_file(mods, song_id, "notes.json")
-        .unwrap_or_else(|| base_song_dir.join("chart").join("notes.json"));
-    let events_path = resolve_chart_file(mods, song_id, "events.json")
-        .unwrap_or_else(|| base_song_dir.join("chart").join("events.json"));
-
     // A chart file that cannot be used is reported as a missing asset: the play scene cannot
     // start without it, and the error panel / crash report list it with its owner.
     let report = |path: &Path, reason: String, message: String| -> String {
         report_missing(mods.to_asset_server_path(path), reason);
         message
     };
-    let read_reason = |e: &std::io::Error| match e.kind() {
-        std::io::ErrorKind::NotFound => "not found".to_string(),
-        _ => e.to_string(),
+    let read = |name: &str| {
+        read_chart_file(mods, song_id, name).map_err(|DataFileError { path, source }| {
+            let message = format!("failed to read {}: {source}", path.display());
+            report(&path, io_reason(&source), message)
+        })
     };
 
-    let meta_raw = fs::read_to_string(&meta_path).map_err(|e| {
-        report(
-            &meta_path,
-            read_reason(&e),
-            format!("failed to read {}: {e}", meta_path.display()),
-        )
-    })?;
+    let DataFile {
+        path: meta_path,
+        text: meta_raw,
+    } = read("meta.json")?;
     let meta: SongMetaFile = serde_json::from_str(&meta_raw).map_err(|e| {
         report(
             &meta_path,
@@ -165,13 +140,13 @@ pub fn load_song_chart_in(
         )
     })?;
 
-    let notes_raw = fs::read_to_string(&notes_path).map_err(|e| {
-        report(
-            &notes_path,
-            read_reason(&e),
-            format!("failed to read {}: {e}", notes_path.display()),
-        )
-    })?;
+    let DataFile {
+        path: notes_path,
+        text: notes_raw,
+    } = read("notes.json")?;
+    // A song can have no events.
+    let events_raw = read_chart_file(mods, song_id, "events.json").map(|file| file.text);
+    let events_raw = events_raw.unwrap_or_default();
 
     let diff_key = difficulty::canonical_difficulty(difficulty)
         .ok_or_else(|| difficulty::unsupported_difficulty_message(difficulty))?;
@@ -205,11 +180,11 @@ pub fn load_song_chart_in(
         report_missing(mods.to_asset_server_path(&meta_path), reason);
     }
     let mut chart = merge_metadata(song_id, &diff_key, &effective_variation, &meta, overlay);
-    chart.events = crate::play::camera::events::load_song_events(&events_path, &diff_key);
+    chart.events = crate::play::camera::events::parse_song_events(&events_raw, &diff_key);
     chart.player_notes = notes.player_notes;
     chart.opponent_notes = notes.opponent_notes;
     chart.length_ms = notes.length_ms;
-    chart.source_hash = chart_source_hash(&meta_raw, &notes_raw, &fs::read(&events_path).ok());
+    chart.source_hash = chart_source_hash(&meta_raw, &notes_raw, &events_raw);
 
     Ok(chart)
 }
@@ -283,14 +258,23 @@ pub(crate) fn resolve_chart_file(mods: &ModRegistry, song_id: &str, name: &str) 
         .or_else(|| mods.resolve_file(&format!("songs/{song_id}/{name}")))
 }
 
+/// Reads a chart file from where [`resolve_chart_file`] looks, with the changes of the mods.
+pub(crate) fn read_chart_file(
+    mods: &ModRegistry,
+    song_id: &str,
+    name: &str,
+) -> Result<DataFile, DataFileError> {
+    mods.read_data_file(&[
+        &format!("gameplay/songs/{song_id}/chart/{name}"),
+        &format!("songs/{song_id}/chart/{name}"),
+        &format!("songs/{song_id}/{name}"),
+    ])
+}
+
 /// Hex BLAKE3 of a chart's files (replays use it to tell that a chart changed).
-pub(crate) fn chart_source_hash(meta: &str, notes: &str, events: &Option<Vec<u8>>) -> String {
+pub(crate) fn chart_source_hash(meta: &str, notes: &str, events: &str) -> String {
     let mut hasher = blake3::Hasher::new();
-    for part in [
-        meta.as_bytes(),
-        notes.as_bytes(),
-        events.as_deref().unwrap_or_default(),
-    ] {
+    for part in [meta.as_bytes(), notes.as_bytes(), events.as_bytes()] {
         hasher.update(&(part.len() as u64).to_le_bytes());
         hasher.update(part);
     }

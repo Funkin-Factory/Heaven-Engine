@@ -7,11 +7,10 @@
 //! unfiltered.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use super::animate_atlas::{
     AnimateAtlas, AnimateElement, AnimateFilters, AnimateSpriteEntry, AnimateTimelineLayer,
-    layers_duration,
+    AtlasFiles, layers_duration,
 };
 use super::atlas_composite::{CompositePiece, collect_single_layer_tick_pieces, mul_affine};
 use super::atlas_mask::{
@@ -326,7 +325,7 @@ fn container_layers<'a>(
     }
 }
 
-pub(super) fn bake_filtered_symbols(atlas: &mut AnimateAtlas, dir: &Path) {
+pub(super) fn bake_filtered_symbols(atlas: &mut AnimateAtlas, files: &AtlasFiles) {
     let mut jobs = Vec::new();
     collect_jobs(atlas, &None, &atlas.main_layers, &mut jobs);
     for (name, layers) in &atlas.symbols {
@@ -336,7 +335,7 @@ pub(super) fn bake_filtered_symbols(atlas: &mut AnimateAtlas, dir: &Path) {
         return;
     }
     let disk_count = atlas.spritemap_count.max(1);
-    let Some(sheets) = load_spritemap_pixels(dir, disk_count) else {
+    let Some(sheets) = load_spritemap_pixels(files) else {
         return;
     };
     let first_sheet = disk_count + atlas.baked_sheets.len();

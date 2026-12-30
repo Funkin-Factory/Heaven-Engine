@@ -10,6 +10,7 @@ pub mod packer;
 pub mod sparrow;
 pub mod sprite;
 
+pub use animate_atlas::{AtlasFiles, AtlasSheetFiles};
 pub use base::{
     AtlasSettings, BaseAnimationData, add_sparrow_animations, register_default_sparrow_idle,
 };

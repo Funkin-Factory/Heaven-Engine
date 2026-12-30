@@ -744,19 +744,32 @@ pub(super) fn apply_shader_script_command(
             );
         }
         ShaderScriptCommand::SetBlendMode { target, mode } => {
-            if let Some(kind) = StagePostOverlayKind::parse(&mode) {
-                for prop_ent in collect_prop_root_entities(&target, stage_props, dynamic_props) {
+            let post = StagePostOverlayKind::parse(&mode);
+            let roots = collect_prop_root_entities(&target, stage_props, dynamic_props);
+            let is_texture_atlas = roots.iter().any(|&root| {
+                stage_props
+                    .get(root)
+                    .is_ok_and(|(.., parts)| parts.is_some())
+                    || dynamic_props
+                        .get(root)
+                        .is_ok_and(|(.., parts)| parts.is_some())
+            });
+            if let Some(kind) = post.filter(|_| !is_texture_atlas) {
+                for prop_ent in roots {
                     commands
                         .entity(prop_ent)
-                        .insert(StagePostOverlayProp { kind })
+                        .insert(StagePostOverlayProp::new(kind))
                         .remove::<(SpriteMaterial<FunkinSpriteMaterial>, ManagedSpriteShader)>();
                 }
                 return;
             }
-            for prop_ent in collect_prop_root_entities(&target, stage_props, dynamic_props) {
+            for prop_ent in roots {
                 commands.entity(prop_ent).remove::<StagePostOverlayProp>();
             }
-            let blend = parse_blend_mode(&mode);
+            let blend = post.map_or_else(
+                || parse_blend_mode(&mode),
+                StagePostOverlayKind::for_texture_atlas,
+            );
             mutate_target_materials(
                 &target,
                 false,

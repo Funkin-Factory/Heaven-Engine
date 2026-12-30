@@ -6,9 +6,12 @@ use std::sync::{Arc, Mutex};
 use bevy::prelude::Resource;
 use heaven_app::{resolve_assets_dir, resolve_extra_mods_dirs, resolve_mods_dir};
 
+use crate::core::missing_assets::report_missing_file;
+use crate::core::render::animations::{AtlasFiles, AtlasSheetFiles};
 use crate::scripting::value::ScriptLanguage;
 use crate::utils::constants::MOD_ASSET_SOURCE_ID;
 
+use super::json_patch;
 use super::loader::{
     DiscoveredScript, ScriptScope, default_script_extensions, discover_mod_scripts,
     sort_mods_by_priority_and_deps,
@@ -18,6 +21,20 @@ use super::mod_list::{InstalledMod, ModList, ModListError};
 
 const POLYMOD_APPEND_DIR: &str = "_append";
 const POLYMOD_MERGE_DIR: &str = "_merge";
+
+/// A data file with the changes of the mods, see [`ModRegistry::read_data_file`].
+#[derive(Debug, Clone)]
+pub struct DataFile {
+    /// The file the changes start from.
+    pub path: PathBuf,
+    pub text: String,
+}
+
+#[derive(Debug)]
+pub struct DataFileError {
+    pub path: PathBuf,
+    pub source: std::io::Error,
+}
 
 #[derive(Debug, Clone)]
 pub struct LoadedMod {
@@ -309,16 +326,21 @@ impl ModRegistry {
     }
 
     fn resolve_file_normalized(&self, normalized: &Path) -> Option<PathBuf> {
-        for loaded_mod in self.mods.iter().rev() {
+        self.resolve_layer(normalized).map(|(_, path)| path)
+    }
+
+    /// The file and where it comes from: 0 is the base game, then the mods in priority order.
+    fn resolve_layer(&self, normalized: &Path) -> Option<(usize, PathBuf)> {
+        for (idx, loaded_mod) in self.mods.iter().enumerate().rev() {
             let candidate = loaded_mod.root.join(normalized);
             if candidate.is_file() {
-                return Some(candidate);
+                return Some((idx + 1, candidate));
             }
         }
         if !self.assets_dir.as_os_str().is_empty() {
             let base_candidate = self.assets_dir.join(normalized);
             if base_candidate.is_file() {
-                return Some(base_candidate);
+                return Some((0, base_candidate));
             }
         }
         None
@@ -476,56 +498,154 @@ impl ModRegistry {
         result
     }
 
-    fn apply_json_merges(
-        &self,
-        base_path: &Path,
-        normalized: &Path,
-        content: &mut String,
-    ) -> Result<(), ModError> {
-        let mut merged_json: Option<serde_json::Value> = None;
-        for loaded_mod in &self.mods {
-            let merge_path = loaded_mod.root.join(POLYMOD_MERGE_DIR).join(normalized);
-            if !merge_path.is_file() {
+    /// Applies the overlays of `loaded_mod` for the JSON file `rel` to `json`, as Polymod does:
+    /// `_merge/` holds a JSON Patch, `_append/` an object whose fields are added or replaced.
+    /// `_merge/` can also hold an object to merge field by field (lists are extended), which is
+    /// easier to write. A broken overlay is reported and skipped.
+    fn apply_json_overlays(
+        loaded_mod: &LoadedMod,
+        rel: &Path,
+        content: &str,
+        json: &mut Option<serde_json::Value>,
+    ) {
+        use serde_json::Value;
+        for folder in [POLYMOD_MERGE_DIR, POLYMOD_APPEND_DIR] {
+            let path = loaded_mod.root.join(folder).join(rel);
+            if !path.is_file() {
                 continue;
             }
-            let raw_overlay = Self::read_file_string(&merge_path)?;
-            let trimmed_overlay = raw_overlay.trim_start_matches('\u{feff}');
-            if trimmed_overlay.trim().is_empty() {
-                continue;
-            }
-            let target = match &mut merged_json {
-                Some(existing) => existing,
-                None => {
-                    let base_val: serde_json::Value = serde_json::from_str(
-                        content.trim_start_matches('\u{feff}'),
-                    )
-                    .map_err(|source| ModError::InvalidJson {
-                        path: base_path.to_path_buf(),
-                        source,
-                    })?;
-                    merged_json.insert(base_val)
+            let report = |reason: String| report_missing_file(&path, reason);
+            let raw = match fs::read_to_string(&path) {
+                Ok(raw) => raw,
+                Err(err) => {
+                    report(err.to_string());
+                    continue;
                 }
             };
-            let overlay_val: serde_json::Value =
-                serde_json::from_str(trimmed_overlay).map_err(|source| ModError::InvalidJson {
-                    path: merge_path,
-                    source,
-                })?;
-            Self::merge_json_value(target, overlay_val);
-        }
-        if let Some(final_json) = merged_json {
-            *content = serde_json::to_string_pretty(&final_json).map_err(|source| {
-                ModError::InvalidJson {
-                    path: base_path.to_path_buf(),
-                    source,
+            let raw = raw.trim_start_matches('\u{feff}');
+            if raw.trim().is_empty() {
+                continue;
+            }
+            let overlay: Value = match serde_json::from_str(raw) {
+                Ok(overlay) => overlay,
+                Err(err) => {
+                    report(format!("invalid JSON: {err}"));
+                    continue;
                 }
-            })?;
+            };
+            if json.is_none() {
+                *json = serde_json::from_str(content.trim_start_matches('\u{feff}')).ok();
+            }
+            // A broken base file is reported by whoever loads it.
+            let Some(target) = json.as_mut() else {
+                return;
+            };
+            if folder == POLYMOD_MERGE_DIR {
+                if json_patch::is_patch(&overlay) {
+                    for error in json_patch::apply(target, &overlay) {
+                        report(format!("patch not applied: {error}"));
+                    }
+                } else {
+                    Self::merge_json_value(target, overlay);
+                }
+                continue;
+            }
+            match (target, overlay) {
+                (Value::Object(fields), Value::Object(added)) => fields.extend(added),
+                (Value::Array(items), Value::Array(added)) => items.extend(added),
+                _ => report("not the same kind of JSON as the original file".to_string()),
+            }
         }
-        Ok(())
+    }
+
+    /// `content` of the file `rel` with the `_merge`/`_append` files of the active mods applied,
+    /// in priority order.
+    fn apply_overlays(&self, rel: &Path, mut content: String) -> Result<String, ModError> {
+        if Self::is_json_path(rel) {
+            let mut json = None;
+            for loaded_mod in &self.mods {
+                Self::apply_json_overlays(loaded_mod, rel, &content, &mut json);
+            }
+            return Ok(match json {
+                Some(json) => json.to_string(),
+                None => content,
+            });
+        }
+        for loaded_mod in &self.mods {
+            let merge_path = loaded_mod.root.join(POLYMOD_MERGE_DIR).join(rel);
+            if merge_path.is_file() {
+                let fragment = Self::read_file_string(&merge_path)?;
+                Self::append_text_lines(&mut content, &fragment);
+            }
+            let append_path = loaded_mod.root.join(POLYMOD_APPEND_DIR).join(rel);
+            if append_path.is_file() {
+                let fragment = Self::read_file_string(&append_path)?;
+                Self::append_text_fragment(&mut content, &fragment);
+            }
+        }
+        Ok(content)
+    }
+
+    /// Reads the first of `rels` that the game or a mod has, with the `_merge`/`_append` files
+    /// of the mods applied. Every loader of a data file goes through here or
+    /// [`Self::read_to_string_merged`], so mods can change part of any of them.
+    pub fn read_data_file(&self, rels: &[&str]) -> Result<DataFile, DataFileError> {
+        let found = rels.iter().find_map(|rel| {
+            let normalized = Self::normalize_rel_path(rel).ok()?;
+            Some((self.resolve_file_normalized(&normalized)?, normalized))
+        });
+        let Some((path, rel)) = found else {
+            // Reported as the base game's file.
+            let path = rels
+                .first()
+                .map_or_else(|| self.assets_dir.clone(), |rel| self.assets_dir.join(rel));
+            let source = std::io::ErrorKind::NotFound.into();
+            return Err(DataFileError { path, source });
+        };
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(source) => return Err(DataFileError { path, source }),
+        };
+        match self.apply_overlays(&rel, text) {
+            Ok(text) => Ok(DataFile { path, text }),
+            Err(err) => Err(DataFileError {
+                path,
+                source: std::io::Error::other(err.to_string()),
+            }),
+        }
+    }
+
+    /// The files of the texture atlas folder `rel`. Each one comes from the highest mod that has
+    /// it, so a skin can replace only the images.
+    pub fn resolve_atlas(&self, rel: &str) -> Option<AtlasFiles> {
+        let dir = self.resolve_dir(rel)?;
+        let normalized = Self::normalize_rel_path(rel).ok()?;
+        let find = |name: &str| self.resolve_layer(&normalized.join(name));
+        let file = |name: &str| find(name).map_or_else(|| dir.join(name), |(_, path)| path);
+        let mut sheets = vec![AtlasSheetFiles {
+            json: file("spritemap1.json"),
+            png: file("spritemap1.png"),
+        }];
+        // An atlas with fewer sheets than the one it replaces does not use the extra ones.
+        let layer = find("spritemap1.json").map_or(0, |(layer, _)| layer);
+        for number in 2.. {
+            match find(&format!("spritemap{number}.json")) {
+                Some((found, json)) if found >= layer => sheets.push(AtlasSheetFiles {
+                    json,
+                    png: file(&format!("spritemap{number}.png")),
+                }),
+                _ => break,
+            }
+        }
+        Some(AtlasFiles {
+            animation: file("Animation.json"),
+            sheets,
+            dir,
+        })
     }
 
     /// Reads the highest-priority base/override file for `rel`, then applies Polymod-style
-    /// `_merge/<rel>` and non-empty `_append/<rel>` overlays across active mods in priority order.
+    /// `_merge/<rel>` and `_append/<rel>` overlays of the active mods in priority order.
     pub fn read_to_string_merged(&self, rel: &str) -> Result<String, ModError> {
         let key = memo_key(rel);
         if let Some(cached) = self.script_io.merged(&key) {
@@ -541,34 +661,7 @@ impl ModRegistry {
         let base_path = self
             .resolve_file_normalized(&normalized)
             .ok_or_else(|| ModError::NotFound(rel.to_string()))?;
-        let mut content = Self::read_file_string(&base_path)?;
-
-        if Self::is_json_path(&normalized) {
-            self.apply_json_merges(&base_path, &normalized, &mut content)?;
-            for loaded_mod in &self.mods {
-                let append_path = loaded_mod.root.join(POLYMOD_APPEND_DIR).join(&normalized);
-                if append_path.is_file() {
-                    let fragment = Self::read_file_string(&append_path)?;
-                    Self::append_text_fragment(&mut content, &fragment);
-                }
-            }
-            return Ok(content);
-        }
-
-        for loaded_mod in &self.mods {
-            let merge_path = loaded_mod.root.join(POLYMOD_MERGE_DIR).join(&normalized);
-            if merge_path.is_file() {
-                let fragment = Self::read_file_string(&merge_path)?;
-                Self::append_text_lines(&mut content, &fragment);
-            }
-            let append_path = loaded_mod.root.join(POLYMOD_APPEND_DIR).join(&normalized);
-            if append_path.is_file() {
-                let fragment = Self::read_file_string(&append_path)?;
-                Self::append_text_fragment(&mut content, &fragment);
-            }
-        }
-
-        Ok(content)
+        self.apply_overlays(&normalized, Self::read_file_string(&base_path)?)
     }
 
     pub fn file_exists(&self, rel: &str) -> bool {

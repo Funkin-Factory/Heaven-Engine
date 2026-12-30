@@ -32,6 +32,15 @@ pub struct CustomHookRequest {
     pub sender_mod_id: String,
 }
 
+/// What the player set up, read-only for scripts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScriptPlayerInfo {
+    /// Ids of the songs marked as favorite in Freeplay (`is_favorite`).
+    pub favorites: Vec<String>,
+    /// Name of the main key of each control, by control name (`control_key`).
+    pub control_keys: std::collections::BTreeMap<String, String>,
+}
+
 /// Self-contained execution context handed to every scripting backend during hook execution.
 /// Future backends (Lua, Wasm) bind directly against this struct without needing Rhai types.
 pub struct ScriptContext {
@@ -51,6 +60,7 @@ pub struct ScriptContext {
     pub preferences: UserPreferences,
     /// The player's saved scores, read-only (`song_beaten`, `level_beaten`).
     pub save_scores: Arc<SavedScores>,
+    pub player_info: Arc<ScriptPlayerInfo>,
     /// `None` when the window has no title bar.
     pub(crate) title_bar: Option<Arc<TitleBar>>,
     pub rng_state: u64,
@@ -96,6 +106,7 @@ impl ScriptContext {
             store,
             preferences,
             save_scores: Arc::default(),
+            player_info: Arc::default(),
             title_bar: None,
             rng_state: if rng_state == 0 {
                 0x9E37_79B9_7F4A_7C15
@@ -123,6 +134,7 @@ impl ScriptContext {
             store: ModStore::default(),
             preferences: self.preferences.clone(),
             save_scores: Arc::clone(&self.save_scores),
+            player_info: Arc::clone(&self.player_info),
             title_bar: None,
             rng_state: self.rng_state,
         }

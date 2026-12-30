@@ -279,6 +279,11 @@ pub(crate) fn animate_vslice_titles(
             (true, _) => Color::WHITE,
             (false, _) => Color::WHITE.with_alpha(0.6),
         };
+        let want = if title.locked {
+            locked_text_color(want)
+        } else {
+            want
+        };
         if color.0 != want {
             color.0 = want;
         }

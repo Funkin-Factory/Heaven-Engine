@@ -364,7 +364,7 @@ pub const SCRIPT_API_CATALOG: &[ScriptApiDoc] = &[
         name: "set_atlas_symbol_frame",
         signature: "set_atlas_symbol_frame(target, symbol, frame)",
         category: "character",
-        summary: "Override the displayed frame of a named symbol inside a character's Adobe Animate atlas (frame < 0 clears)",
+        summary: "Override the displayed frame of a named symbol inside a character's Adobe Animate atlas (frame < 0 clears, past its last frame hides it)",
     },
     ScriptApiDoc {
         name: "swap_stage",
@@ -385,10 +385,16 @@ pub const SCRIPT_API_CATALOG: &[ScriptApiDoc] = &[
         summary: "Set continuous alpha (0..1) for all lanes of player, opponent, or both strumlines",
     },
     ScriptApiDoc {
+        name: "receptor_visible",
+        signature: "receptor_visible(lane, visible)",
+        category: "notes",
+        summary: "Show or hide the receptor of a lane (0..3 player, 4..7 opponent) without hiding its notes, unlike lane_alpha",
+    },
+    ScriptApiDoc {
         name: "freeplay_modding",
-        signature: "set_freeplay_locked(song_id, locked) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])",
+        signature: "set_freeplay_locked(song_id, locked) / set_freeplay_new(song_id, is_new[, difficulty]) / set_freeplay_order(song_id, priority) / set_story_level_order(level_id, priority) / set_freeplay_view(view) / set_freeplay_style(style_id) / set_freeplay_bg(path) / set_freeplay_backing_color(hex) / set_freeplay_hidden(song_id, hidden) / set_freeplay_text(slot, text) / set_freeplay_image(slot, path[, x, y]) / spawn_freeplay_sprite(tag, path[, x, y[, scale[, z]]])",
         category: "menu",
-        summary: "Lock/unlock, hide, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes)",
+        summary: "Lock/unlock, hide, tag as NEW, or reorder songs in Freeplay; choose view ('vslice'/'genesis'), style, background image, backing color, texts ('title', 'ost', 'hint', 'capsule:<song_id>', 'week:<song_id>', live 'rating:<song_id>[:<difficulty>]', 'card:1'..'card:3', 'instrumental'), images in place of a chart's rating digits ('rating:<song_id>[:<difficulty>]') or stars ('stars:<song_id>[:<difficulty>]'), and custom sprites (empty path removes)",
     },
     ScriptApiDoc {
         name: "progress",
@@ -404,9 +410,51 @@ pub const SCRIPT_API_CATALOG: &[ScriptApiDoc] = &[
     },
     ScriptApiDoc {
         name: "title_modding",
-        signature: "set_title_bg(path[, scale]) / add_intro_texts(pairs)",
+        signature: "set_title_bg(path[, scale]) / add_intro_texts(pairs) / set_intro_texts(pairs) / set_title_logo(path[, x, y[, prefix]]) / set_title_dancer(path[, x, y[, prefix]]) / add_attract_video(path)",
         category: "menu",
-        summary: "Override the title screen background image and append extra [line1, line2] intro text pairs",
+        summary: "Override the title screen background, logo and dancer (Sparrow sheets, empty path restores), add [line1, line2] intro text pairs or use only yours, and add videos that play when the title is left alone",
+    },
+    ScriptApiDoc {
+        name: "add_credits_entry",
+        signature: "add_credits_entry(header[, lines])",
+        category: "menu",
+        summary: "Add a section at the top of the Credits screen",
+    },
+    ScriptApiDoc {
+        name: "menu_control",
+        signature: "set_menu_input(enabled) / fade_menu_music(volume, duration_s)",
+        category: "menu",
+        summary: "Stop the menu from reading keys while a script shows a popup, and fade the menu music",
+    },
+    ScriptApiDoc {
+        name: "player_info",
+        signature: "is_favorite(song) / control_key(control)",
+        category: "menu",
+        summary: "Whether a song is a Freeplay favorite, and the name of the main key bound to a control ('' for none), in menus and songs",
+    },
+    ScriptApiDoc {
+        name: "overlay_shake",
+        signature: "overlay_shake(intensity, duration)",
+        category: "camera",
+        summary: "Shake the overlay (cutscene) camera; intensity is a part of the screen's size",
+    },
+    ScriptApiDoc {
+        name: "set_text_width",
+        signature: "set_text_width(id, width_px[, align])",
+        category: "text",
+        summary: "Wrap a text at a width in pixels (0 for a single line), aligned as 'left', 'center' or 'right' (its anchor's side when left out)",
+    },
+    ScriptApiDoc {
+        name: "text_shadow",
+        signature: "text_shadow(id, visible)",
+        category: "text",
+        summary: "Show or hide the drop shadow that every script text starts with",
+    },
+    ScriptApiDoc {
+        name: "snd_position",
+        signature: "snd_position(tag)",
+        category: "audio",
+        summary: "Time a tagged sound has played, in ms (0 when it is not playing)",
     },
     ScriptApiDoc {
         name: "story_level_overrides",
@@ -454,8 +502,8 @@ pub fn generate_lua_definitions() -> String {
          ---@field state? string Active menu screen (`on_state_change_end`, `on_menu_update`, `on_freeplay_*`).\n\
          ---@field level? string Story level id (`on_story_change`), or the one the Freeplay song is listed under (`on_freeplay_*`).\n\
          ---@field difficulty? string Selected difficulty (`on_story_change`, `on_state_change_end`, `on_freeplay_*`).\n\
-         ---@field song? string Selected song id (`on_freeplay_select`, `on_freeplay_confirm`, `on_freeplay_close`).\n\
-         ---@field variation? string Selected chart variation (`on_freeplay_select`, `on_freeplay_confirm`, `on_freeplay_close`).\n\
+         ---@field song? string Selected song id (`on_freeplay_select`, `on_freeplay_confirm`, `on_freeplay_locked`, `on_freeplay_close`).\n\
+         ---@field variation? string Selected chart variation (`on_freeplay_select`, `on_freeplay_confirm`, `on_freeplay_locked`, `on_freeplay_close`).\n\
          ---@field character? string Active playable character id (`on_freeplay_*`).\n\
          ---@field random? boolean Whether the Random capsule is selected (`on_freeplay_select`, `on_freeplay_confirm`).\n\
          ---@field instrumentals? (string|table)[] Instrumentals to choose from: ids (`\"\"` the chart's own) or `{id, name}`; assign a new array (`on_freeplay_instrumentals`).\n\
@@ -491,6 +539,7 @@ pub fn generate_lua_definitions() -> String {
          -- function on_freeplay_select(e) end  -- global menu scripts (e.song, e.difficulty, e.variation, e.character, e.random)\n\
          -- function on_freeplay_instrumentals(e) end -- global menu scripts (replace e.instrumentals)\n\
          -- function on_freeplay_confirm(e) end -- cancelable (return false or e.cancel()); e.instrumental\n\
+         -- function on_freeplay_locked(e) end  -- cancelable; a locked song was accepted\n\
          -- function on_freeplay_close(e) end   -- global menu scripts\n\n\
          -- ============================================================================\n\
          -- API Reference Overview (from SCRIPT_API_CATALOG)\n\

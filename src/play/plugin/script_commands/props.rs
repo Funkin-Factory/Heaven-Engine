@@ -121,6 +121,67 @@ fn patch_pending_prop(
     }
 }
 
+/// Plays `anim` on the script or stage prop `target`, also one spawned earlier in this batch.
+/// Returns whether there is such a prop.
+pub(crate) fn play_prop_anim(
+    commands: &mut Commands,
+    props: &mut PropsQuery,
+    pending_spawned: &HashMap<String, Entity>,
+    target: &str,
+    anim: &str,
+    force: bool,
+    frame: usize,
+) -> bool {
+    let mut matched = false;
+    for (_, vis, _, anim_opt, _, _) in props.iter_mut() {
+        if vis.name.eq_ignore_ascii_case(target)
+            && let Some(mut ctrl) = anim_opt
+        {
+            ctrl.play(anim, force, false, frame);
+            matched = true;
+        }
+    }
+    if matched {
+        return true;
+    }
+    let Some(&ent) = pending_spawned.get(target) else {
+        return false;
+    };
+    let anim = anim.to_string();
+    commands.queue(move |world: &mut World| {
+        if let Some(mut ctrl) = world.get_mut::<AnimationController>(ent) {
+            ctrl.play(&anim, force, false, frame);
+        }
+    });
+    true
+}
+
+/// Holds or resumes the animation of the prop `target`, also one spawned earlier in this batch.
+pub(crate) fn set_prop_anim_paused(
+    commands: &mut Commands,
+    props: &mut PropsQuery,
+    pending_spawned: &HashMap<String, Entity>,
+    target: &str,
+    paused: bool,
+) {
+    let mut matched = false;
+    for (_, vis, _, anim_opt, _, _) in props.iter_mut() {
+        if vis.name.eq_ignore_ascii_case(target)
+            && let Some(mut ctrl) = anim_opt
+        {
+            ctrl.paused = paused;
+            matched = true;
+        }
+    }
+    if !matched && let Some(&ent) = pending_spawned.get(target) {
+        commands.queue(move |world: &mut World| {
+            if let Some(mut ctrl) = world.get_mut::<AnimationController>(ent) {
+                ctrl.paused = paused;
+            }
+        });
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 /// `set_prop` / `prop_pos` on a script text: position, layer and alpha (shadow included).
 fn apply_text_number(
@@ -583,13 +644,13 @@ pub(crate) fn handle_prop_cmd(
                 let anim_c = anim.clone();
                 commands.queue(move |world: &mut World| {
                     let sparrow_data = world.get::<ScriptSparrowData>(ent).cloned();
-                    let atlas_dir = world
+                    let atlas_files = world
                         .get::<StageCompositeProp>(ent)
-                        .and_then(|c| c.atlas_dir.clone());
+                        .and_then(|c| c.atlas_files.clone());
                     let is_hud = world.get::<DynamicScriptProp>(ent).is_some_and(|d| d.hud);
                     let is_overlay = world.get::<StagePropVisual>(ent).is_some_and(|v| v.overlay);
                     let z_layer = world.get::<StagePropVisual>(ent).map_or(0.0, |v| v.z_layer);
-                    if !anim_c.frame_indices.is_empty() && atlas_dir.is_none() {
+                    if !anim_c.frame_indices.is_empty() && atlas_files.is_none() {
                         if let Some(mut ctrl) = world.get_mut::<AnimationController>(ent) {
                             ctrl.add_anim(
                                 &anim_c.name,
@@ -608,8 +669,8 @@ pub(crate) fn handle_prop_cmd(
                                 std::slice::from_ref(&anim_c),
                             );
                         }
-                    } else if let Some(dir) = atlas_dir
-                        && let Ok(atlas) = AnimateAtlas::from_dir(&dir)
+                    } else if let Some(files) = atlas_files
+                        && let Ok(atlas) = AnimateAtlas::load(&files)
                     {
                         let (_, indices) = atlas.build_layouts();
                         if let Some(clip) = build_composite_clip(&atlas, &indices, &anim_c) {
@@ -874,10 +935,10 @@ fn add_anim_to_prop_or_composite(
     anim: &BaseAnimationData,
 ) {
     if let Some(comp) = comp_opt {
-        let Some(ref dir) = comp.atlas_dir else {
+        let Some(ref files) = comp.atlas_files else {
             return;
         };
-        let Ok(atlas) = AnimateAtlas::from_dir(dir) else {
+        let Ok(atlas) = AnimateAtlas::load(files) else {
             return;
         };
         let (_, indices) = atlas.build_layouts();
@@ -1118,19 +1179,22 @@ fn spawn_animated_script_prop(
             Some(ec.id())
         }
         ScriptPropAnimKind::Atlas => {
-            let Some(dir) = mods.resolve_dir(path) else {
+            let Some(files) = mods.resolve_atlas(path) else {
                 warn!("spawn_atlas({id}): missing atlas directory '{path}'");
                 crate::core::missing_assets::report_unresolved(path, "atlas not found");
                 return None;
             };
-            let Ok(mut atlas) = AnimateAtlas::from_dir(&dir) else {
-                warn!("spawn_atlas({id}): failed to parse '{}'", dir.display());
+            let Ok(mut atlas) = AnimateAtlas::load(&files) else {
+                warn!(
+                    "spawn_atlas({id}): failed to parse '{}'",
+                    files.dir.display()
+                );
                 return None;
             };
             let is_pixel = force_pixel || path.to_ascii_lowercase().contains("pixel");
             let (textures, indices) =
                 crate::play::characters::asset_cache::load_animate_textures_taking(
-                    &dir,
+                    &files,
                     &mut atlas,
                     is_pixel,
                     mods,
@@ -1201,7 +1265,7 @@ fn spawn_animated_script_prop(
                 ..Default::default()
             };
             let composite = StageCompositeProp {
-                atlas_dir: Some(dir),
+                atlas_files: Some(files),
                 textures,
                 clips,
                 bounds_min,

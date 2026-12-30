@@ -1,8 +1,6 @@
 use crate::play::scene::PlayState;
 use crate::play::types::LinearTween;
-use crate::utils::constants::{
-    CAMERA_DECAY_RATE, DEFAULT_CAMERA_ZOOM, SCREEN_HEIGHT, SCREEN_WIDTH,
-};
+use crate::utils::constants::{CAMERA_DECAY_RATE, DEFAULT_CAMERA_ZOOM};
 use crate::utils::easing::EaseKind;
 
 impl PlayState {
@@ -286,27 +284,13 @@ impl PlayState {
         self.camera.hud_zoom = self.camera.default_hud_zoom
             + (self.camera.hud_zoom - self.camera.default_hud_zoom) * decay_factor;
 
-        if self.camera.shake_timer_s > 0.0 {
-            self.camera.shake_timer_s = (self.camera.shake_timer_s - elapsed_s).max(0.0);
-            if self.camera.shake_timer_s == 0.0 {
-                self.camera.shake_intensity = 0.0;
-                self.camera.shake_offset = [0.0, 0.0];
-            } else {
-                let (rx, ry) = next_shake_pair(&mut self.camera.shake_seed);
-                let amp = self.camera.shake_intensity.max(0.0);
-                self.camera.shake_offset = [rx * amp * SCREEN_WIDTH, ry * amp * SCREEN_HEIGHT];
-            }
-        }
-        if self.camera.hud_shake_timer_s > 0.0 {
-            self.camera.hud_shake_timer_s = (self.camera.hud_shake_timer_s - elapsed_s).max(0.0);
-            if self.camera.hud_shake_timer_s == 0.0 {
-                self.camera.hud_shake_intensity = 0.0;
-                self.camera.hud_shake_offset = [0.0, 0.0];
-            } else {
-                let (rx, ry) = next_shake_pair(&mut self.camera.shake_seed);
-                let amp = self.camera.hud_shake_intensity.max(0.0);
-                self.camera.hud_shake_offset = [rx * amp * SCREEN_WIDTH, ry * amp * SCREEN_HEIGHT];
-            }
+        let camera = &mut self.camera;
+        for shake in [
+            &mut camera.shake,
+            &mut camera.hud_shake,
+            &mut camera.overlay_shake,
+        ] {
+            shake.step(elapsed_s, &mut camera.shake_seed);
         }
     }
 
@@ -366,15 +350,4 @@ impl PlayState {
             }
         }
     }
-}
-
-fn next_shake_pair(seed: &mut u64) -> (f32, f32) {
-    let mut step = || {
-        *seed ^= *seed << 13;
-        *seed ^= *seed >> 7;
-        *seed ^= *seed << 17;
-        let bits = ((*seed >> 40) as f32) / ((1_u32 << 24) as f32);
-        bits * 2.0 - 1.0
-    };
-    (step(), step())
 }

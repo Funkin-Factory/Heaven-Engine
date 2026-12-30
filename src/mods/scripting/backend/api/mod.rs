@@ -22,12 +22,12 @@ pub mod tweens;
 pub use audio_fx::{AudioFxCommand, AudioTarget};
 pub use bindings::{ScriptApiEntry, ScriptApiFn, collect_api_entries, find_api_entry};
 pub use commands::{
-    LogLevel, ScriptCommand, ScriptJudgementTier, ScriptPopupStyle, ScriptPropAnimKind,
-    ScrollVelocityPoint, VideoControl,
+    CreditsEntry, LogLevel, ScriptCommand, ScriptJudgementTier, ScriptPopupStyle,
+    ScriptPropAnimKind, ScrollVelocityPoint, ShakeCamera, TitleSprite, VideoControl,
 };
 pub use context::{
-    MAX_CUSTOM_HOOK_DEPTH, NewTimerRequest, ScriptContext, parse_hex_rgba, script_clamp,
-    script_lerp, script_remap,
+    MAX_CUSTOM_HOOK_DEPTH, NewTimerRequest, ScriptContext, ScriptPlayerInfo, parse_hex_rgba,
+    script_clamp, script_lerp, script_remap,
 };
 pub use docs::{SCRIPT_API_CATALOG, ScriptApiDoc};
 pub use state::{ScriptMutableState, ScriptNoteSnapshot, ScriptStateSnapshot};

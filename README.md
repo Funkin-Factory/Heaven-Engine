@@ -57,6 +57,7 @@ Details in [docs/TESTING.md](docs/TESTING.md).
 | [docs/TESTING.md](docs/TESTING.md) | How tests are organized, run and added. |
 | [docs/CLI-FLAGS.md](docs/CLI-FLAGS.md) | Command-line flags and environment variables. |
 | [docs/MOD-MENU.md](docs/MOD-MENU.md) | The mod menu: keys, `mods.json` and how a mod adds its icon and chair characters. |
+| [docs/REPLACING-ASSETS.md](docs/REPLACING-ASSETS.md) | How a mod replaces or patches game files without scripts (skins, characters, songs). |
 | [docs/DISCORD-RPC.md](docs/DISCORD-RPC.md) | Discord Rich Presence setup, automatic states and modding API. |
 | [docs/heaven_api.lua](docs/heaven_api.lua) | Auto-generated LuaLS (`---@meta`) scripting API definitions for VS Code autocomplete. |
 | [docs/SCRIPTING-API.md](docs/SCRIPTING-API.md) | Scripting API guide for Rhai and Lua (English, with examples). |

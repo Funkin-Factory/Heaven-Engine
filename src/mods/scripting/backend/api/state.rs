@@ -172,6 +172,8 @@ pub struct ScriptStateSnapshot {
     pub text_alphas: BTreeMap<String, f32>,
     pub active_sounds: Vec<String>,
     pub sound_volumes: BTreeMap<String, f32>,
+    /// Time each tagged sound has played, in ms (`snd_position`).
+    pub sound_positions_ms: BTreeMap<String, f64>,
     pub active_notes: Vec<ScriptNoteSnapshot>,
     pub keys_down: Vec<String>,
     pub keys_hit: Vec<String>,
@@ -335,6 +337,7 @@ impl ScriptStateSnapshot {
             text_alphas: BTreeMap::new(),
             active_sounds: Vec::new(),
             sound_volumes: BTreeMap::new(),
+            sound_positions_ms: BTreeMap::new(),
             active_notes: Vec::new(),
             keys_down: Vec::new(),
             keys_hit: Vec::new(),

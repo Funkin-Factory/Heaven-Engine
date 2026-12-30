@@ -1,6 +1,6 @@
 //! The player's progress and the date: saved scores (V-Slice `Save.hasBeatenSong` and
 //! `hasBeatenLevel`), which mods use to unlock songs and instrumentals, and the local date for
-//! dated events.
+//! dated events. Also what the player set up: favorite songs and the keys of each control.
 
 use std::collections::BTreeMap;
 
@@ -75,6 +75,27 @@ fn api_level_beaten(ctx: &mut ScriptContext, args: &[ScriptValue]) -> Result<Scr
     )))
 }
 
+fn api_is_favorite(ctx: &mut ScriptContext, args: &[ScriptValue]) -> Result<ScriptValue, String> {
+    let song_id = arg_str(args, 0)?.trim();
+    Ok(ScriptValue::Bool(
+        ctx.player_info
+            .favorites
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(song_id)),
+    ))
+}
+
+fn api_control_key(ctx: &mut ScriptContext, args: &[ScriptValue]) -> Result<ScriptValue, String> {
+    let name = arg_str(args, 0)?.trim().to_ascii_uppercase();
+    Ok(ScriptValue::String(
+        ctx.player_info
+            .control_keys
+            .get(&name)
+            .cloned()
+            .unwrap_or_default(),
+    ))
+}
+
 fn api_date(_ctx: &mut ScriptContext, _args: &[ScriptValue]) -> Result<ScriptValue, String> {
     let now = local_time::now_local();
     let mut map = BTreeMap::new();
@@ -96,6 +117,8 @@ pub(crate) fn api_entries() -> Vec<ScriptApiEntry> {
     vec![
         ScriptApiEntry::new(&["song_beaten"], &[1, 2, 3], api_song_beaten),
         ScriptApiEntry::new(&["level_beaten"], &[1, 2, 3], api_level_beaten),
+        ScriptApiEntry::new(&["is_favorite"], &[1], api_is_favorite),
+        ScriptApiEntry::new(&["control_key"], &[1], api_control_key),
         ScriptApiEntry::new(&["date"], &[0], api_date),
     ]
 }

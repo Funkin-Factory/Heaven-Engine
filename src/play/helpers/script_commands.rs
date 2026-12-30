@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::play::hud::judgement::Judgement;
 use crate::play::hud::popups::PopupEvent;
+use crate::scripting::api::ShakeCamera;
 use crate::scripting::{ScriptCommand, ScrollVelocityPoint, TweenProp};
 use crate::utils::constants::KEY_COUNT;
 use crate::utils::easing::EaseKind;
@@ -11,6 +12,7 @@ use super::super::notes::data::NoteDirection;
 use super::super::notes::strum::{ReceptorState, Strumline};
 use super::super::playlist::PlayStatePlaylist;
 use super::super::scene::PlayState;
+use super::super::types::CameraShake;
 use super::super::types::PlayPhase;
 use super::super::types::{PauseMode, SongEventData};
 
@@ -415,20 +417,23 @@ impl PlayState {
             ScriptCommand::CameraShake {
                 intensity,
                 duration_s,
-                hud,
+                camera,
             } => {
-                if *hud {
-                    self.camera.hud_shake_intensity = *intensity;
-                    self.camera.hud_shake_timer_s = (*duration_s).max(0.0);
-                    if *duration_s <= 0.0 {
-                        self.camera.hud_shake_offset = [0.0, 0.0];
-                    }
-                } else {
-                    self.camera.shake_intensity = *intensity;
-                    self.camera.shake_timer_s = (*duration_s).max(0.0);
-                    if *duration_s <= 0.0 {
-                        self.camera.shake_offset = [0.0, 0.0];
-                    }
+                let shake = CameraShake {
+                    intensity: *intensity,
+                    timer_s: (*duration_s).max(0.0),
+                    offset: [0.0, 0.0],
+                };
+                let current = match camera {
+                    ShakeCamera::Stage => &mut self.camera.shake,
+                    ShakeCamera::Hud => &mut self.camera.hud_shake,
+                    ShakeCamera::Overlay => &mut self.camera.overlay_shake,
+                };
+                // A new shake goes on from where the last one was.
+                let offset = current.offset;
+                *current = shake;
+                if current.timer_s > 0.0 {
+                    current.offset = offset;
                 }
                 true
             }
@@ -514,6 +519,12 @@ impl PlayState {
             ScriptCommand::SetLaneAlpha { lane, alpha } => {
                 if let Some(rec) = self.receptor_mut(*lane) {
                     rec.mod_alpha = alpha.clamp(0.0, 1.0);
+                }
+                true
+            }
+            ScriptCommand::SetReceptorVisible { lane, visible } => {
+                if let Some(rec) = self.receptor_mut(*lane) {
+                    rec.mod_visible = *visible;
                 }
                 true
             }

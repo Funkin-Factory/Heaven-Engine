@@ -247,27 +247,66 @@ pub fn update_stage_shaders(
     }
 }
 
-/// Synchronizes stage post-process overlay layers (`Overlay`, `HardLight`, `SrgbAdd`)
-/// onto the gameplay camera so they composite in OpenFL sRGB space after stage props
-/// and characters.
+/// Camera that draws a prop, and that blends it when it has a [`StagePostOverlayProp`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PropCamera {
+    Stage,
+    Hud,
+    Overlay,
+}
+
+impl PropCamera {
+    pub(crate) fn of(vis: &StagePropVisual, script: Option<&DynamicScriptProp>) -> Self {
+        if vis.overlay {
+            Self::Overlay
+        } else if script.is_some_and(|prop| prop.hud) {
+            Self::Hud
+        } else {
+            Self::Stage
+        }
+    }
+}
+
+type BlendedProps<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static StagePropVisual,
+        &'static Sprite,
+        &'static StagePostOverlayProp,
+        Option<&'static DynamicScriptProp>,
+    ),
+>;
+
+/// Synchronizes the post-process overlay layers (`Overlay`, `HardLight`, `SrgbAdd`,
+/// `Difference`) onto the camera of each prop so they composite in OpenFL sRGB space. The
+/// stage's go after its props and characters, except those drawn above them
+/// (`stage_blend_mask`); on the HUD and overlay cameras they blend over all of their layer.
 #[allow(clippy::type_complexity)]
 pub fn sync_stage_blend_post(
     mut commands: Commands,
     state: Res<PlayState>,
     masks: Res<StageOverlayMasks>,
     images: Res<Assets<Image>>,
-    overlays: Query<(&StagePropVisual, &Sprite, &StagePostOverlayProp)>,
+    layouts: Option<Res<Assets<TextureAtlasLayout>>>,
+    overlays: BlendedProps,
     mut cameras: Query<
         (
             Entity,
+            &Transform,
+            &Projection,
+            Has<HudCamera>,
+            Has<OverlayCamera>,
             Option<&mut StageBlendPostUniform>,
             Option<&mut StageBlendPostImages>,
         ),
         (
             With<Camera2d>,
-            With<IsDefaultUiCamera>,
-            Without<HudCamera>,
-            Without<OverlayCamera>,
+            Or<(
+                With<IsDefaultUiCamera>,
+                With<HudCamera>,
+                With<OverlayCamera>,
+            )>,
             Without<PauseOverlayCamera>,
             Without<LoadingOverlayCamera>,
             Without<SoundTrayOverlayCamera>,
@@ -276,104 +315,76 @@ pub fn sync_stage_blend_post(
     >,
     mut warned_overflow: Local<Option<(String, usize)>>,
 ) {
-    let mut active: Vec<(&StagePropVisual, &Sprite, &StagePostOverlayProp)> =
-        if matches!(state.phase, PlayPhase::Loading) && !state.shader_warmup {
-            Vec::new()
-        } else {
-            overlays
-                .iter()
-                .filter(|(vis, sprite, _)| vis.visible && sprite.color.alpha() > 0.0001)
-                .collect()
+    let loading = matches!(state.phase, PlayPhase::Loading) && !state.shader_warmup;
+    let screen_center = Vec2::new(SCREEN_WIDTH, SCREEN_HEIGHT) * 0.5;
+    let mut overflow = None;
+    for (cam_entity, transform, projection, is_hud, is_overlay, u_opt, img_opt) in &mut cameras {
+        let camera = match (is_overlay, is_hud) {
+            (true, _) => PropCamera::Overlay,
+            (_, true) => PropCamera::Hud,
+            _ => PropCamera::Stage,
         };
-
-    if active.is_empty() {
-        *warned_overflow = None;
-        for (cam_entity, u_opt, img_opt) in &mut cameras {
+        let active: Vec<_> = overlays
+            .iter()
+            .filter(|(vis, sprite, _, script)| {
+                !loading
+                    && vis.visible
+                    && sprite.color.alpha() > 0.0001
+                    && PropCamera::of(vis, *script) == camera
+            })
+            .map(|(vis, sprite, post, _)| (vis, sprite, post))
+            .collect();
+        if active.is_empty() {
             if u_opt.is_some() || img_opt.is_some() {
                 commands
                     .entity(cam_entity)
                     .remove::<(StageBlendPostUniform, StageBlendPostImages)>();
             }
+            continue;
         }
-        return;
-    }
-
-    active.sort_by(|a, b| a.0.z_layer.total_cmp(&b.0.z_layer));
-    if active.len() > MAX_STAGE_POST_OVERLAYS {
-        let key = (state.chart.stage_id.clone(), active.len());
-        if warned_overflow.as_ref() != Some(&key) {
-            let dropped: Vec<&str> = active[MAX_STAGE_POST_OVERLAYS..]
-                .iter()
-                .map(|(vis, _, _)| vis.name.as_str())
-                .collect();
-            warn!(
-                "Stage '{}' has {} active post-process blend overlays (max {}); dropping {:?}",
-                state.chart.stage_id,
-                active.len(),
-                MAX_STAGE_POST_OVERLAYS,
-                dropped,
-            );
-            *warned_overflow = Some(key);
+        if active.len() > MAX_STAGE_POST_OVERLAYS {
+            overflow = Some((state.chart.stage_id.clone(), active.len()));
+            if *warned_overflow != overflow {
+                warn!(
+                    "Stage '{}' has {} active post-process blend overlays on the {camera:?} camera (max {MAX_STAGE_POST_OVERLAYS}); the highest ones are not drawn",
+                    state.chart.stage_id,
+                    active.len(),
+                );
+            }
         }
-    } else {
-        *warned_overflow = None;
-    }
-    let count = active.len().min(MAX_STAGE_POST_OVERLAYS);
-
-    let zoom = (state.camera.current_zoom * state.camera.bop_multiplier).max(0.05) as f32;
-    let cx = state.camera.follow_point[0] as f32;
-    let cy = state.camera.follow_point[1] as f32;
-
-    let mut uniform = StageBlendPostUniform {
-        camera: Vec4::new(cx, cy, zoom, count as f32),
-        screen: Vec4::new(SCREEN_WIDTH, SCREEN_HEIGHT, 0.0, 0.0),
-        // `follow_game_area` keeps it.
-        area: FULL_AREA,
-        slots: [StageOverlaySlot {
-            rect: Vec4::ZERO,
-            params: Vec4::new(0.0, 0.0, 0.0, -1.0),
-            tint_and_flip: Vec4::ZERO,
-        }; MAX_STAGE_POST_OVERLAYS],
-    };
-    let mut ids = [None; MAX_STAGE_POST_OVERLAYS];
-
-    for (idx, (vis, sprite, post_ov)) in active.into_iter().take(count).enumerate() {
-        let raw_sz = if vis.raw_size[0] > 0.0 && vis.raw_size[1] > 0.0 {
-            vis.raw_size
+        let view = if camera == PropCamera::Stage {
+            Vec3::new(
+                state.camera.follow_point[0] as f32,
+                state.camera.follow_point[1] as f32,
+                (state.camera.current_zoom * state.camera.bop_multiplier) as f32,
+            )
         } else {
-            images
-                .get(&sprite.image)
-                .map_or([0.0, 0.0], |im| [im.width() as f32, im.height() as f32])
+            let scale = match projection {
+                Projection::Orthographic(ortho) => ortho.scale,
+                _ => 1.0,
+            };
+            Vec3::new(
+                screen_center.x + transform.translation.x,
+                screen_center.y - transform.translation.y,
+                1.0 / scale.max(1e-3),
+            )
         };
-        let world_w = raw_sz[0] * vis.base_scale[0];
-        let world_h = raw_sz[1] * vis.base_scale[1];
-        let top_left = match vis.coord_mode {
-            StageCoordMode::TopLeft => vis.base_position,
-            StageCoordMode::Center => [
-                vis.base_position[0] - world_w * 0.5,
-                vis.base_position[1] - world_h * 0.5,
-            ],
+        let slots = active_slots(active);
+        let mut uniform = blend_post_uniform(
+            view,
+            camera != PropCamera::Stage,
+            &images,
+            layouts.as_deref(),
+            &slots,
+        );
+        let next_images = StageBlendPostImages {
+            ids: std::array::from_fn(|i| slots.get(i).map(|(_, sprite, _)| sprite.image.id())),
+            masks: if camera == PropCamera::Stage {
+                masks.images.each_ref().map(|m| m.as_ref().map(Handle::id))
+            } else {
+                [None; MAX_STAGE_POST_OVERLAYS]
+            },
         };
-        let srgba = sprite.color.to_srgba();
-        let flip_bits = (u32::from(sprite.flip_x) | (u32::from(sprite.flip_y) << 1)) as f32;
-        uniform.slots[idx] = StageOverlaySlot {
-            rect: Vec4::new(top_left[0], top_left[1], world_w, world_h),
-            params: Vec4::new(
-                vis.scroll_factor[0],
-                vis.scroll_factor[1],
-                srgba.alpha,
-                post_ov.kind as u32 as f32,
-            ),
-            tint_and_flip: Vec4::new(srgba.red, srgba.green, srgba.blue, flip_bits),
-        };
-        ids[idx] = Some(sprite.image.id());
-    }
-
-    let next_images = StageBlendPostImages {
-        ids,
-        masks: masks.images.each_ref().map(|m| m.as_ref().map(Handle::id)),
-    };
-    for (cam_entity, u_opt, img_opt) in &mut cameras {
         match (u_opt, img_opt) {
             (Some(mut cur_u), Some(mut cur_i)) => {
                 uniform.area = cur_u.area;
@@ -381,16 +392,119 @@ pub fn sync_stage_blend_post(
                     *cur_u = uniform;
                 }
                 if *cur_i != next_images {
-                    *cur_i = next_images.clone();
+                    *cur_i = next_images;
                 }
             }
             _ => {
-                commands
-                    .entity(cam_entity)
-                    .insert((uniform, next_images.clone()));
+                commands.entity(cam_entity).insert((uniform, next_images));
             }
         }
     }
+    *warned_overflow = overflow;
+}
+
+type BlendedProp<'a> = (&'a StagePropVisual, &'a Sprite, &'a StagePostOverlayProp);
+
+/// The overlays that are drawn, bottom to top.
+fn active_slots(mut active: Vec<BlendedProp>) -> Vec<BlendedProp> {
+    active.sort_by(|a, b| a.0.z_layer.total_cmp(&b.0.z_layer));
+    active.truncate(MAX_STAGE_POST_OVERLAYS);
+    active
+}
+
+const WHOLE_TEXTURE: Vec4 = Vec4::new(0.0, 0.0, 1.0, 1.0);
+
+/// The current frame of a sprite's atlas: its part of the texture and its size in pixels.
+struct AtlasPart {
+    uv: Vec4,
+    size: Vec2,
+}
+
+fn atlas_frame(sprite: &Sprite, layouts: Option<&Assets<TextureAtlasLayout>>) -> Option<AtlasPart> {
+    let atlas = sprite.texture_atlas.as_ref()?;
+    let layout = layouts?.get(&atlas.layout)?;
+    let rect = layout.textures.get(atlas.index)?.as_rect();
+    let whole = layout.size.as_vec2().max(Vec2::ONE);
+    let (at, size) = (rect.min / whole, rect.size() / whole);
+    Some(AtlasPart {
+        uv: Vec4::new(at.x, at.y, size.x, size.y),
+        size: rect.size(),
+    })
+}
+
+/// Uniform of a camera looking at `view` (centre and zoom). With `fixed`, a prop's scroll factor
+/// does not count: the HUD and overlay cameras draw it at its own position.
+fn blend_post_uniform(
+    view: Vec3,
+    fixed: bool,
+    images: &Assets<Image>,
+    layouts: Option<&Assets<TextureAtlasLayout>>,
+    slots: &[BlendedProp],
+) -> StageBlendPostUniform {
+    let mut uniform = StageBlendPostUniform {
+        camera: Vec4::new(view.x, view.y, view.z.max(0.05), slots.len() as f32),
+        screen: Vec4::new(SCREEN_WIDTH, SCREEN_HEIGHT, 0.0, 0.0),
+        // `follow_game_area` keeps it.
+        area: FULL_AREA,
+        slots: [StageOverlaySlot {
+            rect: Vec4::ZERO,
+            uv: WHOLE_TEXTURE,
+            params: Vec4::new(0.0, 0.0, 0.0, -1.0),
+            tint_and_flip: Vec4::ZERO,
+        }; MAX_STAGE_POST_OVERLAYS],
+    };
+    for (slot, (vis, sprite, post_ov)) in uniform.slots.iter_mut().zip(slots) {
+        let raw_sz = if vis.raw_size[0] > 0.0 && vis.raw_size[1] > 0.0 {
+            vis.raw_size
+        } else {
+            images
+                .get(&sprite.image)
+                .map_or([0.0, 0.0], |im| [im.width() as f32, im.height() as f32])
+        };
+        let mut world_w = raw_sz[0] * vis.base_scale[0];
+        let mut world_h = raw_sz[1] * vis.base_scale[1];
+        let mut top_left = match vis.coord_mode {
+            StageCoordMode::TopLeft => vis.base_position,
+            StageCoordMode::Center => [
+                vis.base_position[0] - world_w * 0.5,
+                vis.base_position[1] - world_h * 0.5,
+            ],
+        };
+        let mut uv = WHOLE_TEXTURE;
+        let mut rotated = false;
+        if let Some((frame, part)) = post_ov.frame.zip(atlas_frame(sprite, layouts)) {
+            rotated = frame.rotated;
+            uv = part.uv;
+            let size = if rotated {
+                Vec2::new(part.size.y, part.size.x)
+            } else {
+                part.size
+            };
+            world_w = size.x * vis.base_scale[0];
+            world_h = size.y * vis.base_scale[1];
+            top_left = [
+                frame.center[0] - world_w * 0.5,
+                frame.center[1] - world_h * 0.5,
+            ];
+        }
+        let srgba = sprite.color.to_srgba();
+        let flip_bits = (u32::from(sprite.flip_x)
+            | (u32::from(sprite.flip_y) << 1)
+            | (u32::from(rotated) << 2)) as f32;
+        let scroll = if fixed { [1.0, 1.0] } else { vis.scroll_factor };
+        *slot = StageOverlaySlot {
+            rect: Vec4::new(top_left[0], top_left[1], world_w, world_h),
+            uv,
+            params: Vec4::new(
+                scroll[0],
+                scroll[1],
+                srgba.alpha,
+                post_ov.kind as u32 as f32,
+            ),
+            tint_and_flip: Vec4::new(srgba.red, srgba.green, srgba.blue, flip_bits),
+        };
+    }
+    uniform
 }
 
 /// Tells the shaders that read the whole window's texture which part of it is the game.

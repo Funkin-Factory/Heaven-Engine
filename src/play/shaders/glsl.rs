@@ -843,6 +843,13 @@ pub fn convert_post_cached(source: &str, dir: Option<&Path>) -> Result<Converted
     convert_cached_with_prefix(source, dir, "post", convert_post)
 }
 
+/// Whether `path`, with or without its extension, is a `.wgsl` or `.wesl` file.
+pub(crate) fn names_wgsl_shader(mods: &crate::mods::ModRegistry, path: &str) -> bool {
+    mods.resolve_with_extensions(path, &["wgsl", "wesl"])
+        .and_then(|file| file.extension().map(|ext| ext.to_ascii_lowercase()))
+        .is_some_and(|ext| ext == "wgsl" || ext == "wesl")
+}
+
 /// The converted GLSL shader `path` names (a `.frag` or `.glsl` file that no `.wgsl`/`.wesl`
 /// file shadows), `Ok(None)` when it names something else. Errors carry the file's mod path.
 #[allow(clippy::type_complexity)] // One-off pair of the error and the file it is about.
@@ -851,11 +858,7 @@ pub fn load_mod_shader(
     path: &str,
 ) -> Result<Option<std::sync::Arc<ConvertedShader>>, (String, GlslError)> {
     let trimmed = path.trim();
-    if trimmed.is_empty()
-        || mods
-            .resolve_with_extensions(trimmed, &["wgsl", "wesl"])
-            .is_some()
-    {
+    if trimmed.is_empty() || names_wgsl_shader(mods, trimmed) {
         return Ok(None);
     }
     let Some(file) = mods.resolve_with_extensions(trimmed, &GLSL_EXTENSIONS) else {
@@ -885,11 +888,7 @@ pub fn load_mod_post_shader(
     path: &str,
 ) -> Result<Option<std::sync::Arc<ConvertedShader>>, (String, GlslError)> {
     let trimmed = path.trim();
-    if trimmed.is_empty()
-        || mods
-            .resolve_with_extensions(trimmed, &["wgsl", "wesl"])
-            .is_some()
-    {
+    if trimmed.is_empty() || names_wgsl_shader(mods, trimmed) {
         return Ok(None);
     }
     let Some(file) = mods.resolve_with_extensions(trimmed, &GLSL_EXTENSIONS) else {

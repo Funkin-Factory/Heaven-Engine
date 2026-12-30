@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::Color;
@@ -9,7 +8,7 @@ pub use super::skin_schema::{
     HoldCoverDirStyle, NoteskinFileRaw, PopupSkinConfig, StrumAnimNames, SustainAnimNames,
     UiSpriteStyle,
 };
-use crate::mods::ModRegistry;
+use crate::mods::{DataFile, ModRegistry};
 use crate::play::notes::data::NoteDirection;
 use crate::play::shaders::defs::FunkinBlendMode;
 
@@ -87,19 +86,13 @@ impl NoteStyle {
         };
         let rel = format!("gameplay/noteskins/{id}/{id}.json");
         let alt_rel = format!("noteskins/{id}/{id}.json");
-        let json_path = mods
-            .resolve_file(&rel)
-            .or_else(|| mods.resolve_file(&alt_rel))
-            .unwrap_or_else(|| {
-                mods.assets_dir
-                    .join("gameplay")
-                    .join("noteskins")
-                    .join(id)
-                    .join(format!("{id}.json"))
-            });
-        let raw = fs::read_to_string(&json_path)
-            .map_err(|e| format!("failed to read {}: {e}", json_path.display()))?;
-        let parsed: NoteskinFileRaw = serde_json::from_str(&raw)
+        let DataFile {
+            path: json_path,
+            text: raw,
+        } = mods
+            .read_data_file(&[&rel, &alt_rel])
+            .map_err(|e| format!("failed to read {}: {}", e.path.display(), e.source))?;
+        let parsed: NoteskinFileRaw = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
             .map_err(|e| format!("failed to parse {}: {e}", json_path.display()))?;
 
         let mut style = Self::fallback_funkin();
@@ -327,10 +320,8 @@ impl NoteStyle {
             "misses/miss-note-2.ogg",
             "misses/miss-note-3.ogg",
         ];
-        let funkin_json_path = mods
-            .resolve_file("gameplay/noteskins/funkin/funkin.json")
-            .unwrap_or_else(|| resolve_assets_dir().join("gameplay/noteskins/funkin/funkin.json"));
-        let funkin_miss_paths: Vec<String> = fs::read_to_string(&funkin_json_path)
+        let funkin_miss_paths: Vec<String> = mods
+            .read_to_string_merged("gameplay/noteskins/funkin/funkin.json")
             .ok()
             .and_then(|raw| serde_json::from_str::<NoteskinFileRaw>(&raw).ok())
             .and_then(|parsed| parsed.misses)

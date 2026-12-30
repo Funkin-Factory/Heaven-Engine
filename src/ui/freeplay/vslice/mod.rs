@@ -333,13 +333,19 @@ pub(crate) fn flx_frame_center(
     Vec3::new(cx, -cy, z)
 }
 
+/// Whether an atlas frame is `prefix` followed only by its number. The prefix may end in a digit.
+pub(crate) fn is_frame_of(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .is_some_and(|number| number.chars().all(|c| c.is_ascii_digit()))
+}
+
 /// Atlas indices of the frames named `prefix` followed only by digits, in name order.
 pub(super) fn frames_of(sheet: &SparrowSheet, prefix: &str) -> Vec<usize> {
     let mut frames: Vec<_> = sheet
         .atlas
         .frames
         .iter()
-        .filter(|f| f.name.trim_end_matches(|c: char| c.is_ascii_digit()) == prefix)
+        .filter(|f| is_frame_of(&f.name, prefix))
         .collect();
     frames.sort_by(|a, b| a.name.cmp(&b.name));
     frames
@@ -354,7 +360,7 @@ fn last_frame_of(sheet: &SparrowSheet, prefix: &str) -> Option<usize> {
         .atlas
         .frames
         .iter()
-        .filter(|f| f.name.trim_end_matches(|c: char| c.is_ascii_digit()) == prefix)
+        .filter(|f| is_frame_of(&f.name, prefix))
         .max_by(|a, b| a.name.cmp(&b.name))
         .and_then(|f| sheet.indices.get(&f.name).copied())
 }
@@ -725,7 +731,6 @@ fn step_char_select(
     }
     if leaving {
         menu.sub_screen = MainMenuSubScreen::CharacterSelect;
-        menu.overlay_dirty = true;
     }
     leaving
 }
@@ -799,7 +804,6 @@ pub(crate) fn draw_vslice_freeplay_system(
         if view.transition.exit_finished() {
             menu.freeplay_back_requested = false;
             menu.sub_screen = MainMenuSubScreen::Root;
-            menu.overlay_dirty = true;
             return;
         }
     }
@@ -852,6 +856,7 @@ pub(crate) fn draw_vslice_freeplay_system(
             && !menu.confirming()
             && menu.freeplay_inst_select.is_none()
             && shared.pending_scene.is_none()
+            && !look_ref.is_some_and(|l| l.is_input_held())
             && !assets.quick_panel.as_deref().is_some_and(|qp| qp.is_open())
     }) {
         if model.replays_open {

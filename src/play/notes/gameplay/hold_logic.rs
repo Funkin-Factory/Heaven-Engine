@@ -54,7 +54,7 @@ fn compute_hold_remaining_ms(hold: &ActiveHold, pos_ms: f64) -> f64 {
 }
 
 impl PlayState {
-    pub(super) fn process_opponent_notes(&mut self, pos_ms: f64) {
+    pub(crate) fn process_opponent_notes(&mut self, pos_ms: f64) {
         let start = self.opponent_strumline.active_start_index;
         let end = self
             .opponent_strumline

@@ -452,6 +452,7 @@ end
             story_changed: false,
             dt_s: 1.0 / 60.0,
             results: None,
+            stage: &ScriptStateSnapshot::default(),
         };
         let cmds = run_menu_hooks(&mut host, &mods, &mut store, &look, frame);
         assert!(
@@ -488,6 +489,7 @@ end
             story_changed: true,
             dt_s: 1.0 / 60.0,
             results: None,
+            stage: &ScriptStateSnapshot::default(),
         };
         for cmd in run_menu_hooks(&mut host, &mods, &mut store, &look, frame) {
             look.apply(&cmd);
@@ -534,6 +536,7 @@ fn menu_image_paths_must_stay_inside_the_asset_tree() {
         story_changed: false,
         dt_s: 0.0,
         results: None,
+        stage: &ScriptStateSnapshot::default(),
     };
     let cmds = run_menu_hooks(
         &mut host,
@@ -973,6 +976,37 @@ end
 }
 
 #[test]
+fn receptor_visible_hides_only_the_receptor() {
+    let rhai = "fn on_create() { receptor_visible(1, false); receptor_visible(6, false); }";
+    let lua = "function on_create() receptor_visible(1, false) receptor_visible(6, false) end";
+    for (ext, code) in [("rhai", rhai), ("lua", lua)] {
+        let mut state = PlayState::new(PlayStateParams::default());
+        let mut playlist = PlayStatePlaylist::default();
+        for cmd in &run_create(ext, code, ScriptStateSnapshot::default()) {
+            assert!(
+                state.apply_state_script_command(cmd, &mut playlist),
+                "{ext}: {cmd:?}"
+            );
+        }
+        let hidden = |strum: &crate::play::notes::strum::Strumline| {
+            (0..4)
+                .filter(|&lane| !strum.receptors[lane].mod_visible)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(hidden(&state.player_strumline), [1], "{ext}");
+        assert_eq!(hidden(&state.opponent_strumline), [2], "{ext}");
+        // The notes of the lane read `mod_alpha`, which stays.
+        assert_eq!(state.player_strumline.receptors[1].mod_alpha, 1.0, "{ext}");
+        // A retry puts back what the song's setup left, through the same snapshot as the rest.
+        let mods = state.player_strumline.receptors[1].mods();
+        state.player_strumline.receptors[1].reset_modchart();
+        assert!(state.player_strumline.receptors[1].mod_visible, "{ext}");
+        state.player_strumline.receptors[1].set_mods(mods);
+        assert!(!state.player_strumline.receptors[1].mod_visible, "{ext}");
+    }
+}
+
+#[test]
 fn judgement_and_popup_apis_reject_bad_input() {
     use crate::scripting::api::scoring::{parse_popup_style, parse_tier};
     use crate::scripting::value::ScriptValue;
@@ -1383,6 +1417,68 @@ fn run_play_frame(ext: &str, code: &str, state: &mut PlayState) {
         host.runtime_errors
     );
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// A canceled opponent hit is a miss: the note is not offered again on the next frame.
+#[test]
+fn a_canceled_opponent_hit_is_missed_once() {
+    use crate::play::notes::data::{NoteSprite, SongNoteData};
+    use crate::play::notes::strum::{CharNoteSignal, ReceptorAnimState};
+    for (ext, code) in [
+        ("rhai", "fn on_opp_hit(e) { log(\"hit\"); e.cancel(); }"),
+        ("lua", "function on_opp_hit(e) log(\"hit\") e.cancel() end"),
+    ] {
+        let mut state = PlayState::new(PlayStateParams::default());
+        state.opponent_strumline.notes = vec![
+            NoteSprite::from_data(SongNoteData {
+                id: 3,
+                time_ms: 1000.0,
+                direction: 2,
+                sustain_length_ms: 400.0,
+                kind: None,
+                low_priority: false,
+                scoreable: true,
+                params: None,
+            })
+            .expect("valid lane"),
+        ];
+        state.opponent_strumline.next_note_index = 1;
+        let (dir, mods) = temp_registry(&format!("opp-miss-{ext}"));
+        let mut host = ScriptHost::with_registry(mods.clone());
+        host.load_source(
+            ext,
+            ScriptSource::inline(format!("miss.{ext}"), format!("demo-{ext}"), code),
+        )
+        .unwrap();
+        let mut store = ModStore::with_root(&dir);
+        let mut playlist = PlayStatePlaylist::default();
+        let mut hits = 0;
+        for pos_ms in [1000.0, 1016.0, 1033.0] {
+            state.process_opponent_notes(pos_ms);
+            let hooks = std::mem::take(&mut state.pending_hooks);
+            let cmds = state.run_script_hooks(
+                hooks,
+                false,
+                0.016,
+                &mut playlist,
+                &mut host,
+                &mods,
+                &mut store,
+            );
+            hits += logged(&cmds).len();
+        }
+        assert_eq!(hits, 1, "{ext}");
+        let strumline = &state.opponent_strumline;
+        assert!(strumline.notes[0].has_missed && !strumline.notes[0].has_been_hit);
+        assert!(strumline.active_holds[2].is_none(), "{ext}");
+        assert_eq!(strumline.receptors[2].anim_state, ReceptorAnimState::Static);
+        let sang = strumline
+            .pending_char_events
+            .iter()
+            .any(|signal| matches!(signal, CharNoteSignal::Hit { .. }));
+        assert!(!sang, "{ext}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 fn state_with_player_note() -> PlayState {

@@ -248,7 +248,6 @@ fn tick_controller_setup_system(
         sfx(&mut commands, SCROLL_SFX_PATH);
     } else if back || (accept && row == SetupRow::Back) {
         menu.sub_screen = MainMenuSubScreen::Options;
-        menu.overlay_dirty = true;
         sfx(&mut commands, CANCEL_SFX_PATH);
     } else {
         match row {

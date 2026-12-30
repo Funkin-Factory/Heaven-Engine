@@ -86,7 +86,7 @@ fn a_clip_atlas_may_be_written_as_asset() {
 fn a_character_frame_label_must_exist_in_the_atlas() {
     use crate::core::render::animations::animate_atlas::AnimateAtlas;
     use crate::core::render::animations::atlas_composite::character_frame_label_missing;
-    let atlas = AnimateAtlas::from_dir("assets/gameplay/characters/bf/boyfriend")
+    let atlas = AnimateAtlas::load(&"assets/gameplay/characters/bf/boyfriend".into())
         .expect("load Boyfriend's atlas");
     let clip = |json: &str| serde_json::from_str::<BaseAnimationData>(json).expect("clip parses");
     assert!(!character_frame_label_missing(
@@ -107,7 +107,7 @@ fn a_character_frame_label_must_exist_in_the_atlas() {
 #[test]
 fn an_index_past_the_timeline_draws_nothing() {
     use crate::core::render::animations::atlas_composite::build_composite_clip;
-    let atlas = AnimateAtlas::from_dir("assets/gameplay/characters/bf/boyfriend")
+    let atlas = AnimateAtlas::load(&"assets/gameplay/characters/bf/boyfriend".into())
         .expect("load Boyfriend's atlas");
     let indices: HashMap<String, usize> = atlas
         .sprites
@@ -144,7 +144,7 @@ fn an_index_past_a_frame_label_is_dropped() {
     use crate::core::render::animations::atlas_composite::{
         build_composite_clip, collect_symbol_anchors, evaluate_frame_with_overrides,
     };
-    let atlas = AnimateAtlas::from_dir("assets/gameplay/characters/dad/daddy-dearest")
+    let atlas = AnimateAtlas::load(&"assets/gameplay/characters/dad/daddy-dearest".into())
         .expect("load Dad's atlas");
     let indices: HashMap<String, usize> = atlas
         .sprites
@@ -168,6 +168,11 @@ fn an_index_past_a_frame_label_is_dropped() {
 
     let anchors = collect_symbol_anchors(&atlas, &indices, &hold, "chest");
     assert_eq!(anchors.len(), built.frames.len());
+    // A frame past the symbol's last one hides it, and only it.
+    let hidden = HashMap::from([("Dad default head".to_string(), usize::MAX)]);
+    let without =
+        evaluate_frame_with_overrides(&atlas, &indices, &hold, 0, &hidden).expect("frame exists");
+    assert!(without.len() < built.frames[0].len());
     let overrides = HashMap::from([("no such symbol".to_string(), 0)]);
     for (cursor, pieces) in built.frames.iter().enumerate() {
         let overridden = evaluate_frame_with_overrides(&atlas, &indices, &hold, cursor, &overrides)
@@ -183,7 +188,7 @@ fn an_index_past_a_frame_label_is_dropped() {
 #[test]
 fn an_index_past_the_whole_timeline_stays_empty() {
     use crate::core::render::animations::atlas_composite::build_composite_clip;
-    let atlas = AnimateAtlas::from_dir("assets/gameplay/characters/dad/daddy-dearest")
+    let atlas = AnimateAtlas::load(&"assets/gameplay/characters/dad/daddy-dearest".into())
         .expect("load Dad's atlas");
     let indices: HashMap<String, usize> = atlas
         .sprites

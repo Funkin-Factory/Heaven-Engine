@@ -13,7 +13,7 @@ use crate::utils::ecs::{
 use super::super::schema::{StageCoordMode, composite_piece_z};
 use super::{StageCompositePiece, StageCompositeProp, StageCompositeQuad, StagePropVisual};
 
-pub(super) type StagePiecesQuery<'w, 's> = Query<
+pub(crate) type StagePiecesQuery<'w, 's> = Query<
     'w,
     's,
     (
@@ -24,7 +24,7 @@ pub(super) type StagePiecesQuery<'w, 's> = Query<
     (With<StageCompositePiece>, Without<StagePropVisual>),
 >;
 
-pub(super) type StageQuadsQuery<'w, 's> = Query<
+pub(crate) type StageQuadsQuery<'w, 's> = Query<
     'w,
     's,
     (

@@ -391,6 +391,11 @@ impl GameSave {
         self.data.scores.levels.get(level_id)?.get(key)
     }
 
+    /// Ids of the favorite songs.
+    pub fn favorites(&self) -> &[String] {
+        &self.data.favorites
+    }
+
     pub fn is_favorite(&self, song_id: &str) -> bool {
         self.data.favorites.iter().any(|id| id == song_id)
     }

@@ -134,6 +134,7 @@ pub fn sync_hud_camera(
             Without<OverlayCamera>,
         ),
     >,
+    mut overlay_cam: Query<&mut Transform, (With<OverlayCamera>, Without<HudCamera>)>,
     mut flashes: Query<(&CameraFlashOverlay, &mut Sprite, &mut Visibility)>,
 ) {
     let target_scale = 1.0 / (state.camera.hud_zoom.max(0.05) as f32);
@@ -147,8 +148,8 @@ pub fn sync_hud_camera(
             0.0,
         );
     let hud_pos = Vec3::new(
-        state.camera.hud_shake_offset[0],
-        state.camera.hud_shake_offset[1],
+        state.camera.hud_shake.offset[0],
+        state.camera.hud_shake.offset[1],
         0.0,
     ) + hud_shift;
     for (mut projection, mut tf) in &mut hud_cam {
@@ -163,13 +164,17 @@ pub fn sync_hud_camera(
 
     let world_rot = Quat::from_rotation_z(state.camera.angle_deg.to_radians());
     let world_pos = Vec3::new(
-        state.camera.shake_offset[0],
-        state.camera.shake_offset[1],
+        state.camera.shake.offset[0],
+        state.camera.shake.offset[1],
         0.0,
     );
     for mut tf in &mut world_cam {
         tf.translation = world_pos;
         tf.rotation = world_rot;
+    }
+    let [overlay_x, overlay_y] = state.camera.overlay_shake.offset;
+    for mut tf in &mut overlay_cam {
+        tf.translation = Vec3::new(overlay_x, overlay_y, 0.0);
     }
 
     for (overlay, mut sprite, mut vis) in &mut flashes {

@@ -140,7 +140,10 @@ fn load_wacky_pair(
     look: Option<&super::menu_scripts::MenuScriptLook>,
 ) -> [String; 2] {
     let mut pairs: Vec<[String; 2]> = Vec::new();
-    if let Ok(raw) = mods.read_to_string_merged(TITLE_INTRO_PATH) {
+    let replaced = look.is_some_and(|l| !l.only_intro_texts.is_empty());
+    if let Some(look) = look.filter(|_| replaced) {
+        pairs.extend(look.only_intro_texts.iter().cloned());
+    } else if let Ok(raw) = mods.read_to_string_merged(TITLE_INTRO_PATH) {
         for line in raw.lines() {
             let trimmed = line.trim();
             if trimmed.is_empty() {
@@ -152,7 +155,7 @@ fn load_wacky_pair(
             pairs.push([a, b]);
         }
     }
-    if let Some(look) = look {
+    if let Some(look) = look.filter(|_| !replaced) {
         pairs.extend(look.extra_intro_texts.iter().cloned());
     }
     if pairs.is_empty() {
@@ -232,6 +235,23 @@ fn cleanup_title_scene(
     title.press_enter_confirmed = false;
 }
 
+/// The sheet of a script's sprite, or the game's at `default_path`.
+fn load_title_sprite(
+    mods: &ModRegistry,
+    asset_server: &AssetServer,
+    layouts: &mut Assets<TextureAtlasLayout>,
+    custom: Option<&crate::scripting::api::TitleSprite>,
+    default_path: &str,
+    anims: &[BaseAnimationData],
+) -> Option<(Sprite, AnimationController, [f32; 2])> {
+    let path = custom.map_or(default_path, |c| c.path.as_str());
+    let loaded = load_sparrow_sprite_with_size(mods, asset_server, layouts, path, anims);
+    if loaded.is_none() && custom.is_some() {
+        crate::core::missing_assets::report_unresolved(path.to_string(), "not found");
+    }
+    loaded
+}
+
 fn spawn_title_visuals(
     commands: &mut Commands,
     mods: &ModRegistry,
@@ -277,17 +297,27 @@ fn spawn_title_visuals(
     }
 
     // Logo Bumpin
+    let logo = look.and_then(|l| l.title_logo.as_ref());
     let logo_anims = vec![BaseAnimationData {
         name: "bump".to_string(),
-        prefix: "logo bumpin".to_string(),
+        prefix: logo
+            .and_then(|l| l.prefix.as_deref())
+            .unwrap_or("logo bumpin")
+            .to_string(),
         frame_rate: 24.0,
         looped: false,
         ..Default::default()
     }];
-    if let Some((spr, ctrl, size)) =
-        load_sparrow_sprite_with_size(mods, asset_server, layouts, TITLE_LOGO_PATH, &logo_anims)
-    {
-        let base_center = flixel_to_bevy_tl(-150.0 + size[0] * 0.5, -100.0 + size[1] * 0.5, 2.0);
+    if let Some((spr, ctrl, size)) = load_title_sprite(
+        mods,
+        asset_server,
+        layouts,
+        logo,
+        TITLE_LOGO_PATH,
+        &logo_anims,
+    ) {
+        let [x, y] = logo.and_then(|l| l.pos).unwrap_or([-150.0, -100.0]);
+        let base_center = flixel_to_bevy_tl(x + size[0] * 0.5, y + size[1] * 0.5, 2.0);
         let init_off = ctrl.current_frame_offset();
         let ent = commands
             .spawn((
@@ -308,33 +338,51 @@ fn spawn_title_visuals(
         title.logo_entity = Some(ent);
     }
 
-    // GF Dance Title
-    let gf_anims = vec![
-        BaseAnimationData {
-            name: "danceLeft".to_string(),
-            prefix: "gfDance".to_string(),
-            frame_rate: 24.0,
-            looped: false,
-            frame_indices: vec![30, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
-            ..Default::default()
-        },
-        BaseAnimationData {
-            name: "danceRight".to_string(),
-            prefix: "gfDance".to_string(),
-            frame_rate: 24.0,
-            looped: false,
-            frame_indices: (15..=29).collect(),
-            ..Default::default()
-        },
-    ];
-    if let Some((spr, ctrl, size)) =
-        load_sparrow_sprite_with_size(mods, asset_server, layouts, TITLE_GF_PATH, &gf_anims)
-    {
-        let base_center = flixel_to_bevy_tl(
-            SCREEN_WIDTH * 0.4 + size[0] * 0.5,
-            SCREEN_HEIGHT * 0.07 + size[1] * 0.5,
-            1.0,
-        );
+    // GF Dance Title. A script's dancer with an animation of its own plays it whole on
+    // every beat; without one its sheet has the same frames as Girlfriend's.
+    let dancer = look.and_then(|l| l.title_dancer.as_ref());
+    let gf_anims = if let Some(prefix) = dancer.and_then(|d| d.prefix.as_deref()) {
+        ["danceLeft", "danceRight"]
+            .map(|name| BaseAnimationData {
+                name: name.to_string(),
+                prefix: prefix.to_string(),
+                frame_rate: 24.0,
+                looped: true,
+                ..Default::default()
+            })
+            .to_vec()
+    } else {
+        vec![
+            BaseAnimationData {
+                name: "danceLeft".to_string(),
+                prefix: "gfDance".to_string(),
+                frame_rate: 24.0,
+                looped: false,
+                frame_indices: vec![30, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+                ..Default::default()
+            },
+            BaseAnimationData {
+                name: "danceRight".to_string(),
+                prefix: "gfDance".to_string(),
+                frame_rate: 24.0,
+                looped: false,
+                frame_indices: (15..=29).collect(),
+                ..Default::default()
+            },
+        ]
+    };
+    if let Some((spr, ctrl, size)) = load_title_sprite(
+        mods,
+        asset_server,
+        layouts,
+        dancer,
+        TITLE_GF_PATH,
+        &gf_anims,
+    ) {
+        let [x, y] = dancer
+            .and_then(|d| d.pos)
+            .unwrap_or([SCREEN_WIDTH * 0.4, SCREEN_HEIGHT * 0.07]);
+        let base_center = flixel_to_bevy_tl(x + size[0] * 0.5, y + size[1] * 0.5, 1.0);
         let init_off = ctrl.current_frame_offset();
         let ent = commands
             .spawn((
@@ -356,16 +404,15 @@ fn spawn_title_visuals(
     }
 
     // Press Enter AnimateAtlas
-    if let Some(dir) = mods.resolve_dir(TITLE_TEXT_DIR)
-        && let Ok(atlas) = AnimateAtlas::from_dir(&dir)
+    if let Some(files) = mods.resolve_atlas(TITLE_TEXT_DIR)
+        && let Ok(atlas) = AnimateAtlas::load(&files)
     {
         let (atlas_layouts, indices) = atlas.build_layouts();
         let textures: Vec<(Handle<Image>, Handle<TextureAtlasLayout>)> = atlas_layouts
             .into_iter()
-            .enumerate()
-            .map(|(i, layout)| {
-                let img_rel =
-                    mods.to_asset_server_path(&dir.join(format!("spritemap{}.png", i + 1)));
+            .zip(&files.sheets)
+            .map(|(layout, sheet)| {
+                let img_rel = mods.to_asset_server_path(&sheet.png);
                 let tex: Handle<Image> = crate::core::render::texture_quality::load_texture(
                     asset_server,
                     img_rel,
@@ -508,6 +555,7 @@ fn do_skip_intro(commands: &mut Commands, title: &mut TitleState, shared: &mut M
 
 #[derive(SystemParam)]
 pub struct TitleQueries<'w, 's> {
+    attract: Option<ResMut<'w, super::attract::AttractState>>,
     scene_entities: Query<'w, 's, Entity, With<TitleSceneEntity>>,
     ng_vis_q:
         Query<'w, 's, &'static mut Visibility, (With<TitleNgSprite>, Without<TitleStartPiece>)>,
@@ -583,6 +631,15 @@ pub fn tick_title_system(
             shared.request_heap_trim();
         }
         return;
+    }
+
+    if let Some(attract) = queries.attract.as_deref_mut() {
+        if attract.is_playing() {
+            return;
+        }
+        if attract.take_finished() {
+            cleanup_title_scene(&mut commands, &mut title, &queries.scene_entities);
+        }
     }
 
     let dt = time.delta_secs().min(0.1);
@@ -935,9 +992,11 @@ pub struct TitlePlugin;
 
 impl Plugin for TitlePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<TitleState>().add_systems(
-            Update,
-            tick_title_system.after(crate::animations::sprite::step_animations),
-        );
+        app.init_resource::<TitleState>()
+            .add_systems(
+                Update,
+                tick_title_system.after(crate::animations::sprite::step_animations),
+            )
+            .add_plugins(super::attract::AttractPlugin);
     }
 }

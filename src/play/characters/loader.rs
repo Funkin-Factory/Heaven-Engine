@@ -11,7 +11,7 @@ use crate::animations::base::add_sparrow_animation;
 use crate::animations::{
     AnimationController, BaseAnimationData, add_packer_animation, register_default_sparrow_idle,
 };
-use crate::mods::{DiscoveredScript, ModRegistry, ScriptScope};
+use crate::mods::{DataFile, DataFileError, DiscoveredScript, ModRegistry, ScriptScope};
 use crate::play::stage::StageResource;
 use crate::play::stage::schema::StageCharacterSlot;
 use crate::play::types::CharactersMeta;
@@ -224,6 +224,16 @@ fn load_character_animations(
     }
 }
 
+pub(crate) fn read_character_json(
+    mods: &ModRegistry,
+    char_id: &str,
+) -> Result<DataFile, DataFileError> {
+    mods.read_data_file(&[
+        &format!("gameplay/characters/{char_id}/{char_id}.json"),
+        &format!("characters/{char_id}/{char_id}.json"),
+    ])
+}
+
 pub fn load_single_character(
     mods: &ModRegistry,
     char_id: &str,
@@ -233,19 +243,12 @@ pub fn load_single_character(
     layouts: &mut Assets<TextureAtlasLayout>,
     images: &mut Assets<Image>,
 ) -> Result<LoadedCharacter, String> {
-    let json_path = mods
-        .resolve_file(&format!("gameplay/characters/{char_id}/{char_id}.json"))
-        .or_else(|| mods.resolve_file(&format!("characters/{char_id}/{char_id}.json")))
-        .unwrap_or_else(|| {
-            mods.assets_dir
-                .join("gameplay")
-                .join("characters")
-                .join(char_id)
-                .join(format!("{char_id}.json"))
-        });
-    let raw = fs::read_to_string(&json_path).map_err(|e| {
-        report_missing_file(&json_path, io_reason(&e));
-        format!("failed to read {}: {e}", json_path.display())
+    let DataFile {
+        path: json_path,
+        text: raw,
+    } = read_character_json(mods, char_id).map_err(|e| {
+        report_missing_file(&e.path, io_reason(&e.source));
+        format!("failed to read {}: {}", e.path.display(), e.source)
     })?;
     let data: CharacterData =
         serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|e| {

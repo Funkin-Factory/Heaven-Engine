@@ -1,5 +1,6 @@
-//! The character select's intro video, played once per save.
+//! A video over a whole menu screen: the character select's intro and the title's attract videos.
 
+use std::path::Path;
 use std::process::Child;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -14,10 +15,10 @@ use crate::play::cutscene::video::{
     VIDEO_FPS, blank_video_frame, decode_video_audio_ogg, find_ffmpeg, spawn_video_frame_stream,
 };
 
-/// Over the veil that hides the scene meanwhile.
+/// Over everything in the menus but the screen fade.
 const Z_VIDEO: f32 = 890.0;
 
-pub(crate) struct IntroVideo {
+pub(crate) struct MenuVideo {
     child: Child,
     frames: Mutex<Receiver<Vec<u8>>>,
     texture: Handle<Image>,
@@ -25,8 +26,9 @@ pub(crate) struct IntroVideo {
     next_frame_s: f64,
 }
 
-impl IntroVideo {
-    /// `None` when the video or ffmpeg is missing: the screen opens without it.
+impl MenuVideo {
+    /// `None` when the video or ffmpeg is missing: the screen opens without it. Waits until
+    /// its audio is decoded.
     pub(crate) fn start(
         path: &str,
         commands: &mut Commands,
@@ -36,7 +38,20 @@ impl IntroVideo {
     ) -> Option<Self> {
         let file = mods.resolve_file(path)?;
         let ffmpeg = find_ffmpeg()?;
-        let (child, frames) = spawn_video_frame_stream(&ffmpeg, &file)?;
+        let ogg = decode_video_audio_ogg(&ffmpeg, &file);
+        Self::start_decoded(&ffmpeg, &file, ogg, commands, images, audio)
+    }
+
+    /// Plays `file` with its audio already decoded to `ogg`, if it has any.
+    pub(crate) fn start_decoded(
+        ffmpeg: &str,
+        file: &Path,
+        ogg: Option<Vec<u8>>,
+        commands: &mut Commands,
+        images: &mut Assets<Image>,
+        audio: &mut Assets<AudioSource>,
+    ) -> Option<Self> {
+        let (child, frames) = spawn_video_frame_stream(ffmpeg, file)?;
         let texture = images.add(blank_video_frame());
         let mut entities = vec![
             commands
@@ -46,7 +61,7 @@ impl IntroVideo {
                 ))
                 .id(),
         ];
-        if let Some(ogg) = decode_video_audio_ogg(&ffmpeg, &file) {
+        if let Some(ogg) = ogg {
             let sound = audio.add(AudioSource { bytes: ogg.into() });
             entities.push(
                 commands

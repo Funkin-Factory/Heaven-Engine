@@ -238,6 +238,8 @@ pub(crate) struct FreeplayModel {
     /// The player moved the selection or the difficulty since the view last looked
     /// (V-Slice's calls to `dj.onPlayerAction`).
     pub(crate) player_acted: bool,
+    /// Locked song the player just tried to play, until its lock shakes.
+    pub(crate) locked_accept: Option<String>,
 }
 
 /// V-Slice `handleDirectionalInput`: a held direction repeats every 0.07 s after 0.9 s.
@@ -343,6 +345,7 @@ impl Default for FreeplayModel {
             random_selected: false,
             hold_scroll: HoldScroll::default(),
             player_acted: false,
+            locked_accept: None,
         }
     }
 }

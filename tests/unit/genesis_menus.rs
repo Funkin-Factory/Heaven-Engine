@@ -113,6 +113,7 @@ fn story_difficulty_cycles_within_the_week_and_survives_week_changes() {
 
     let week = |id: &str, list: &[&str]| StoryWeekEntry {
         id: id.to_string(),
+        load_order: 0,
         name: id.to_string(),
         songs: vec![format!("{id}-song")],
         track_names: Vec::new(),
@@ -507,4 +508,53 @@ fn pause_menu_submenus_format_suffix_and_stack_transitions() {
         (PauseMode::Standard, 0, MenuSlideDir::LeftToRight)
     );
     assert!(!pause.exit_submenu());
+}
+
+#[test]
+fn weeks_follow_the_order_of_the_scripts_whenever_they_set_it() {
+    use crate::ui::main_menu::StoryWeekEntry;
+    use crate::ui::menu_scripts::MenuScriptLook;
+
+    let week = |load_order: usize, id: &str| StoryWeekEntry {
+        id: id.to_string(),
+        load_order,
+        name: id.to_string(),
+        songs: Vec::new(),
+        track_names: Vec::new(),
+        title_asset: String::new(),
+        background: String::new(),
+        capsule: Default::default(),
+        props: Vec::new(),
+        difficulties: Vec::new(),
+    };
+    let ids = |menu: &MainMenuState| -> Vec<String> {
+        menu.weeks.iter().map(|week| week.id.clone()).collect()
+    };
+    let mut menu = MainMenuState {
+        weeks: vec![week(0, "a"), week(1, "b"), week(2, "c"), week(3, "bonus")],
+        week_idx: 2,
+        ..MainMenuState::default()
+    };
+    let mut look = MenuScriptLook::default();
+    assert!(!menu.sort_weeks(&look));
+
+    look.set_story_level_order("a", -2);
+    look.set_story_level_order("bonus", -1);
+    assert!(menu.sort_weeks(&look));
+    assert_eq!(ids(&menu), ["a", "bonus", "b", "c"]);
+    assert_eq!(menu.week_idx, 3, "c is still the selected week");
+
+    // Back from a song, the list is loaded again, in its own order.
+    menu.week_idx = 1;
+    let loaded = vec![week(0, "a"), week(1, "b"), week(2, "c"), week(3, "bonus")];
+    menu.replace_weeks(loaded, Some(&look));
+    assert_eq!(ids(&menu), ["a", "bonus", "b", "c"]);
+    assert_eq!(menu.week_idx, 1, "bonus is still the selected week");
+
+    // Levels that share a priority go back to their own order.
+    look.set_story_level_order("a", 0);
+    look.set_story_level_order("bonus", 0);
+    assert!(menu.sort_weeks(&look));
+    assert_eq!(ids(&menu), ["a", "b", "c", "bonus"]);
+    assert_eq!(menu.week_idx, 3);
 }

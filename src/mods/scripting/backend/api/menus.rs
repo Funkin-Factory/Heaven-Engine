@@ -4,7 +4,7 @@
 //! Setters only take effect on menu screens; in PlayState the commands are ignored.
 
 use crate::mods::ModRegistry;
-use crate::scripting::api::ScriptCommand;
+use crate::scripting::api::{CreditsEntry, ScriptCommand, TitleSprite};
 use crate::scripting::value::ScriptValue;
 
 use super::bindings::{ScriptApiEntry, arg_bool, arg_f32, arg_str};
@@ -269,6 +269,51 @@ fn api_window_title_columns(
     }))
 }
 
+fn api_set_freeplay_new(
+    ctx: &mut ScriptContext,
+    args: &[ScriptValue],
+) -> Result<ScriptValue, String> {
+    let difficulty = match args.get(2) {
+        None | Some(ScriptValue::Null) => None,
+        Some(_) => Some(arg_str(args, 2)?.trim().to_string()).filter(|d| !d.is_empty()),
+    };
+    ctx.commands.push(ScriptCommand::SetFreeplayNew {
+        song_id: arg_str(args, 0)?.trim().to_string(),
+        difficulty,
+        is_new: arg_bool(args, 1)?,
+    });
+    Ok(ScriptValue::Null)
+}
+
+fn api_set_menu_input(
+    ctx: &mut ScriptContext,
+    args: &[ScriptValue],
+) -> Result<ScriptValue, String> {
+    ctx.commands
+        .push(ScriptCommand::SetMenuInput(arg_bool(args, 0)?));
+    Ok(ScriptValue::Null)
+}
+
+fn api_fade_menu_music(
+    ctx: &mut ScriptContext,
+    args: &[ScriptValue],
+) -> Result<ScriptValue, String> {
+    let volume = arg_f32(args, 0)?;
+    let duration_s = if args.len() >= 2 {
+        arg_f32(args, 1)?
+    } else {
+        0.0
+    };
+    if !volume.is_finite() || !duration_s.is_finite() {
+        return Err("menu music volume and duration must be finite".to_string());
+    }
+    ctx.commands.push(ScriptCommand::FadeMenuMusic {
+        volume: volume.clamp(0.0, 1.0),
+        duration_s: duration_s.max(0.0),
+    });
+    Ok(ScriptValue::Null)
+}
+
 fn api_set_freeplay_locked(
     ctx: &mut ScriptContext,
     args: &[ScriptValue],
@@ -446,10 +491,94 @@ fn api_set_title_bg(ctx: &mut ScriptContext, args: &[ScriptValue]) -> Result<Scr
     Ok(ScriptValue::Null)
 }
 
+/// `(path[, x, y[, prefix]])` of a title sprite; `None` for an empty path.
+fn title_sprite(args: &[ScriptValue]) -> Result<Option<TitleSprite>, String> {
+    let path = prop_asset_path(arg_str(args, 0)?)?;
+    if path.is_empty() {
+        return Ok(None);
+    }
+    let pos = if args.len() >= 3 {
+        Some([arg_f32(args, 1)?, arg_f32(args, 2)?])
+    } else {
+        None
+    };
+    let prefix = if args.len() >= 4 {
+        Some(arg_str(args, 3)?.to_string()).filter(|p| !p.is_empty())
+    } else {
+        None
+    };
+    Ok(Some(TitleSprite { path, pos, prefix }))
+}
+
+fn api_set_title_logo(
+    ctx: &mut ScriptContext,
+    args: &[ScriptValue],
+) -> Result<ScriptValue, String> {
+    let sprite = title_sprite(args)?;
+    ctx.commands.push(ScriptCommand::SetTitleLogo(sprite));
+    Ok(ScriptValue::Null)
+}
+
+fn api_set_title_dancer(
+    ctx: &mut ScriptContext,
+    args: &[ScriptValue],
+) -> Result<ScriptValue, String> {
+    let sprite = title_sprite(args)?;
+    ctx.commands.push(ScriptCommand::SetTitleDancer(sprite));
+    Ok(ScriptValue::Null)
+}
+
+fn api_add_attract_video(
+    ctx: &mut ScriptContext,
+    args: &[ScriptValue],
+) -> Result<ScriptValue, String> {
+    let path = prop_asset_path(arg_str(args, 0)?)?;
+    if path.is_empty() {
+        return Err("add_attract_video expects the path of a video".to_string());
+    }
+    ctx.commands.push(ScriptCommand::AddAttractVideo(path));
+    Ok(ScriptValue::Null)
+}
+
+fn api_add_credits_entry(
+    ctx: &mut ScriptContext,
+    args: &[ScriptValue],
+) -> Result<ScriptValue, String> {
+    let header = arg_str(args, 0)?.to_string();
+    let mut lines = Vec::new();
+    if args.len() >= 2 {
+        for item in super::bindings::arg_list(args, 1)? {
+            let line = item
+                .as_str()
+                .ok_or_else(|| "add_credits_entry expects a list of lines".to_string())?;
+            lines.push(line.to_string());
+        }
+    }
+    let entry = CreditsEntry { header, lines };
+    ctx.commands.push(ScriptCommand::AddCreditsEntry(entry));
+    Ok(ScriptValue::Null)
+}
+
 fn api_add_intro_texts(
     ctx: &mut ScriptContext,
     args: &[ScriptValue],
 ) -> Result<ScriptValue, String> {
+    let pairs = intro_text_pairs(args, "add_intro_texts")?;
+    ctx.commands.push(ScriptCommand::AddIntroTexts(pairs));
+    Ok(ScriptValue::Null)
+}
+
+fn api_set_intro_texts(
+    ctx: &mut ScriptContext,
+    args: &[ScriptValue],
+) -> Result<ScriptValue, String> {
+    let pairs = intro_text_pairs(args, "set_intro_texts")?;
+    ctx.commands.push(ScriptCommand::SetIntroTexts(pairs));
+    Ok(ScriptValue::Null)
+}
+
+/// The list of `[line1, line2]` pairs of `function`.
+fn intro_text_pairs(args: &[ScriptValue], function: &str) -> Result<Vec<[String; 2]>, String> {
     let items = super::bindings::arg_list(args, 0)?;
     let mut pairs = Vec::with_capacity(items.len());
     for item in items {
@@ -458,13 +587,12 @@ fn api_add_intro_texts(
         {
             pairs.push([first.clone(), second.clone()]);
         } else {
-            return Err(
-                "add_intro_texts expects an array of [line1, line2] text pairs".to_string(),
-            );
+            return Err(format!(
+                "{function} expects an array of [line1, line2] text pairs"
+            ));
         }
     }
-    ctx.commands.push(ScriptCommand::AddIntroTexts(pairs));
-    Ok(ScriptValue::Null)
+    Ok(pairs)
 }
 
 fn api_set_story_level_tracks(
@@ -641,6 +769,9 @@ pub fn api_entries() -> Vec<ScriptApiEntry> {
         ScriptApiEntry::new(&["set_window_title"], &[1], api_set_window_title),
         ScriptApiEntry::new(&["clear_window_title"], &[0], api_clear_window_title),
         ScriptApiEntry::new(&["window_title_columns"], &[1], api_window_title_columns),
+        ScriptApiEntry::new(&["set_freeplay_new"], &[2, 3], api_set_freeplay_new),
+        ScriptApiEntry::new(&["set_menu_input"], &[1], api_set_menu_input),
+        ScriptApiEntry::new(&["fade_menu_music"], &[1, 2], api_fade_menu_music),
         ScriptApiEntry::new(&["set_freeplay_locked"], &[2], api_set_freeplay_locked),
         ScriptApiEntry::new(&["set_freeplay_order"], &[2], api_set_freeplay_order),
         ScriptApiEntry::new(&["set_story_level_order"], &[2], api_set_story_level_order),
@@ -662,6 +793,11 @@ pub fn api_entries() -> Vec<ScriptApiEntry> {
         ),
         ScriptApiEntry::new(&["set_title_bg"], &[1, 2], api_set_title_bg),
         ScriptApiEntry::new(&["add_intro_texts"], &[1], api_add_intro_texts),
+        ScriptApiEntry::new(&["set_intro_texts"], &[1], api_set_intro_texts),
+        ScriptApiEntry::new(&["set_title_logo"], &[1, 3, 4], api_set_title_logo),
+        ScriptApiEntry::new(&["set_title_dancer"], &[1, 3, 4], api_set_title_dancer),
+        ScriptApiEntry::new(&["add_attract_video"], &[1], api_add_attract_video),
+        ScriptApiEntry::new(&["add_credits_entry"], &[1, 2], api_add_credits_entry),
         ScriptApiEntry::new(&["set_story_level_songs"], &[2], api_set_story_level_songs),
         ScriptApiEntry::new(
             &["set_story_level_tracks"],

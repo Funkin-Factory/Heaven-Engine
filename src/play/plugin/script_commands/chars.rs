@@ -1,9 +1,8 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 
 use bevy::prelude::*;
 
-use crate::animations::animate_atlas::AnimateAtlas;
+use crate::animations::animate_atlas::{AnimateAtlas, AtlasFiles};
 use crate::animations::atlas_composite::{collect_symbol_anchors, sample_default_composite_clip};
 use crate::mods::ModRegistry;
 use crate::play::characters::{
@@ -19,6 +18,7 @@ use crate::play::stage::schema::{StageCharacterSlot, stage_layer_z};
 use crate::scripting::ScriptCommand;
 
 use super::super::{ScriptTickParams, actor_matches_target};
+use super::props::{play_prop_anim, set_prop_anim_paused};
 
 fn parse_sing_role(role: &str) -> CharacterRole {
     match role.trim().to_ascii_lowercase().as_str() {
@@ -29,7 +29,7 @@ fn parse_sing_role(role: &str) -> CharacterRole {
     }
 }
 
-fn resolve_atlas_dir(mods: &ModRegistry, atlas_path: &str) -> Option<PathBuf> {
+fn resolve_atlas(mods: &ModRegistry, atlas_path: &str) -> Option<AtlasFiles> {
     let trimmed = atlas_path.trim().trim_start_matches('/');
     let mut candidates = vec![trimmed.to_string()];
     if !trimmed.starts_with("gameplay/") {
@@ -39,8 +39,8 @@ fn resolve_atlas_dir(mods: &ModRegistry, atlas_path: &str) -> Option<PathBuf> {
         }
     }
     candidates.into_iter().find_map(|rel| {
-        let dir = mods.resolve_dir(&rel)?;
-        dir.join("Animation.json").is_file().then_some(dir)
+        let files = mods.resolve_atlas(&rel)?;
+        files.animation.is_file().then_some(files)
     })
 }
 
@@ -259,26 +259,16 @@ pub(super) fn handle_char_cmd(
                 }
             }
             if !matched_actor {
-                let mut matched_prop = false;
-                for (_, vis, _, anim_opt, _, _) in scripts.props.iter_mut() {
-                    if vis.name.eq_ignore_ascii_case(target)
-                        && let Some(mut ctrl) = anim_opt
-                    {
-                        ctrl.play(anim, *force, false, 0);
-                        matched_prop = true;
-                    }
-                }
-                if !matched_prop && let Some(&ent) = pending_spawned.get(target) {
-                    let anim_name = anim.clone();
-                    let force_flag = *force;
-                    commands.queue(move |world: &mut World| {
-                        if let Some(mut ctrl) =
-                            world.get_mut::<crate::animations::AnimationController>(ent)
-                        {
-                            ctrl.play(&anim_name, force_flag, false, 0);
-                        }
-                    });
-                } else if !matched_prop
+                let matched_prop = play_prop_anim(
+                    commands,
+                    &mut scripts.props,
+                    pending_spawned,
+                    target,
+                    anim,
+                    *force,
+                    0,
+                );
+                if !matched_prop
                     && let Some(&ent) = pending_chars.get(&target.trim().to_ascii_lowercase())
                 {
                     let anim_name = anim.clone();
@@ -318,27 +308,16 @@ pub(super) fn handle_char_cmd(
                 }
             }
             if !matched_actor {
-                let mut matched_prop = false;
-                for (_, vis, _, anim_opt, _, _) in scripts.props.iter_mut() {
-                    if vis.name.eq_ignore_ascii_case(target)
-                        && let Some(mut ctrl) = anim_opt
-                    {
-                        ctrl.play(anim, *force, false, *frame);
-                        matched_prop = true;
-                    }
-                }
-                if !matched_prop && let Some(&ent) = pending_spawned.get(target) {
-                    let anim_name = anim.clone();
-                    let force_flag = *force;
-                    let frame_idx = *frame;
-                    commands.queue(move |world: &mut World| {
-                        if let Some(mut ctrl) =
-                            world.get_mut::<crate::animations::AnimationController>(ent)
-                        {
-                            ctrl.play(&anim_name, force_flag, false, frame_idx);
-                        }
-                    });
-                } else if !matched_prop
+                let matched_prop = play_prop_anim(
+                    commands,
+                    &mut scripts.props,
+                    pending_spawned,
+                    target,
+                    anim,
+                    *force,
+                    *frame,
+                );
+                if !matched_prop
                     && let Some(&ent) = pending_chars.get(&target.trim().to_ascii_lowercase())
                 {
                     let anim_name = anim.clone();
@@ -861,24 +840,13 @@ pub(super) fn handle_char_cmd(
                 }
             }
             if !matched_actor {
-                let mut matched_prop = false;
-                for (_, vis, _, anim_opt, _, _) in scripts.props.iter_mut() {
-                    if vis.name.eq_ignore_ascii_case(target)
-                        && let Some(mut ctrl) = anim_opt
-                    {
-                        ctrl.paused = paused;
-                        matched_prop = true;
-                    }
-                }
-                if !matched_prop && let Some(&ent) = pending_spawned.get(target) {
-                    commands.queue(move |world: &mut World| {
-                        if let Some(mut ctrl) =
-                            world.get_mut::<crate::animations::AnimationController>(ent)
-                        {
-                            ctrl.paused = paused;
-                        }
-                    });
-                }
+                set_prop_anim_paused(
+                    commands,
+                    &mut scripts.props,
+                    pending_spawned,
+                    target,
+                    paused,
+                );
             }
         }
         ScriptCommand::AttachCharAtlas {
@@ -889,7 +857,7 @@ pub(super) fn handle_char_cmd(
             hide_placeholder,
         } => {
             let hide_placeholder = *hide_placeholder;
-            let Some(dir) = resolve_atlas_dir(&scripts.mods, atlas_path) else {
+            let Some(files) = resolve_atlas(&scripts.mods, atlas_path) else {
                 warn!("char_attach_atlas({target}, {attach_id}): missing atlas '{atlas_path}'");
                 crate::core::missing_assets::report_unresolved(
                     atlas_path.clone(),
@@ -897,15 +865,15 @@ pub(super) fn handle_char_cmd(
                 );
                 return;
             };
-            let Ok(mut atlas) = AnimateAtlas::from_dir(&dir) else {
+            let Ok(mut atlas) = AnimateAtlas::load(&files) else {
                 warn!(
                     "char_attach_atlas({target}, {attach_id}): failed to parse '{}'",
-                    dir.display()
+                    files.dir.display()
                 );
                 return;
             };
             let (textures, indices) = crate::play::characters::load_animate_textures_taking(
-                &dir,
+                &files,
                 &mut atlas,
                 false,
                 &scripts.mods,

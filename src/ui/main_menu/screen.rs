@@ -200,45 +200,12 @@ pub(super) fn spawn_main_menu_root(
         MainMenuEntity,
         MainMenuSubOverlay,
     ));
-
-    commands.spawn((
-        Text2d::new(""),
-        TextFont {
-            font: font_h.into(),
-            font_size: FontSize::Px(26.0),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-        bevy::sprite::Text2dShadow {
-            offset: Vec2::new(2.0, -2.0),
-            color: Color::BLACK,
-        },
-        Anchor::CENTER,
-        Transform::from_xyz(0.0, 0.0, 22.0),
-        Visibility::Hidden,
-        MainMenuEntity,
-        MainMenuOverlayText,
-    ));
 }
 
-/// Text of the shared overlay. Story Mode, Freeplay and Options are drawn by their own
-/// screens (`ui::story_menu`, `ui::freeplay_menu`, `ui::options_menu`) and the controller
-/// setup by `ui::controller_setup`; only Credits still uses it.
-pub(super) fn format_subscreen_text(menu: &MainMenuState) -> String {
-    match menu.sub_screen {
-        MainMenuSubScreen::Credits => String::from(
-            "CREDITS\n\nFRIDAY NIGHT FUNKIN'\nThe Funkin' Crew Inc.\n\nHEAVEN ENGINE\nPorted in Rust + Bevy\n\n[Esc] Back",
-        ),
-        _ => String::new(),
-    }
-}
-
-/// Screens that show the shared darkened `menu-desat` overlay behind them.
+/// Screens that show the shared darkened `menu-desat` overlay behind them. The rest are drawn
+/// whole by their own modules.
 pub(super) fn uses_shared_overlay(screen: MainMenuSubScreen) -> bool {
-    matches!(
-        screen,
-        MainMenuSubScreen::Credits | MainMenuSubScreen::ControllerSetup
-    )
+    screen == MainMenuSubScreen::ControllerSetup
 }
 
 /// The engine's paragraph of the left watermark: version label (yellow) after the engine name and,

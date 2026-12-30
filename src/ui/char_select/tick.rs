@@ -79,7 +79,6 @@ pub(super) fn tick_char_select_system(
             veil.covered = true;
             shared.stop_menu_music(&mut commands);
             menu.sub_screen = MainMenuSubScreen::FreeplaySelect;
-            menu.overlay_dirty = true;
         }
     }
     screen.scene = Some(scene);
@@ -281,7 +280,7 @@ impl Scene {
             .is_some_and(|s| !s.char_select_intro_seen());
         if first_time {
             self.video = assets.audio.as_deref_mut().and_then(|audio| {
-                IntroVideo::start(
+                MenuVideo::start(
                     &format!("{DIR}/intro.mp4"),
                     commands,
                     &assets.mods,

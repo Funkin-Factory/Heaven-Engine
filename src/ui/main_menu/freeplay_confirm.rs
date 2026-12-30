@@ -152,6 +152,42 @@ pub(super) fn accept_freeplay_song(
     );
 }
 
+/// Tells scripts the player accepted the locked song `song_idx` (`on_freeplay_locked`).
+/// Returns whether one of them answers itself.
+pub(super) fn notify_locked_song(
+    mods: &ModRegistry,
+    menu: &MainMenuState,
+    scripts: &mut MainMenuScriptParams,
+    song_idx: usize,
+) -> bool {
+    let Some(entry) = menu.songs.get(song_idx) else {
+        return false;
+    };
+    let (difficulty, variation) = resolve_freeplay_chart(
+        scripts.freeplay_model.as_deref(),
+        entry,
+        menu.freeplay_diff(),
+    );
+    let (Some(rt), Some(look)) = (scripts.runtime.as_deref_mut(), scripts.look.as_deref_mut())
+    else {
+        return false;
+    };
+    let mut fallback = ModStore::default();
+    let store = scripts.mod_store.as_deref_mut().unwrap_or(&mut fallback);
+    let pick = FreeplayPick {
+        song_id: &entry.id,
+        difficulty: &difficulty,
+        variation: &variation,
+        character: scripts
+            .freeplay_model
+            .as_deref()
+            .map_or("bf", |m| m.character_id.as_str()),
+        level: entry.level_id.as_deref().unwrap_or_default(),
+        random: false,
+    };
+    rt.dispatch_freeplay_locked(mods, store, look, &pick)
+}
+
 /// Input while the instrumental selector is open; it takes all of Freeplay's input.
 #[allow(clippy::too_many_arguments)] // The system's resources, split out of it.
 pub(super) fn update_instrumental_select(
@@ -268,6 +304,8 @@ fn confirm_freeplay_song(
     };
     match launch {
         Some(launch) => start_launch(commands, mods, asset_server, menu, scripts, launch, vslice),
+        // A script that holds the menu opened something of its own.
+        None if scripts.look.as_deref().is_some_and(|l| l.is_input_held()) => {}
         None => play_menu_sfx(commands, mods, asset_server, CANCEL_SFX_PATH, 0.7),
     }
 }

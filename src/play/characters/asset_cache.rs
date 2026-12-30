@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 
-use crate::animations::animate_atlas::AnimateAtlas;
+use crate::animations::animate_atlas::{AnimateAtlas, AtlasFiles};
 use crate::animations::atlas_composite::{build_composite_clip, character_frame_label_missing};
 use crate::animations::base::BaseAnimationData;
 use crate::animations::{AnimationController, AtlasSettings, PackerAtlas, SparrowAtlas};
@@ -128,7 +128,7 @@ pub(super) type CachedAnimateAtlas = (usize, Arc<AnimateAtlas>, Arc<HashMap<Stri
 /// (their pixels are not kept twice: after this call `atlas.baked_sheets` only keeps their sizes)
 /// and sets the nearest sampler at load time for pixel art.
 pub(crate) fn load_animate_textures_taking(
-    dir: &Path,
+    files: &AtlasFiles,
     atlas: &mut AnimateAtlas,
     pixel_nearest: bool,
     mods: &ModRegistry,
@@ -142,7 +142,7 @@ pub(crate) fn load_animate_textures_taking(
 ) {
     let baked = atlas.take_baked_bevy_images();
     load_animate_textures_with(
-        dir,
+        files,
         atlas,
         baked,
         pixel_nearest,
@@ -155,7 +155,7 @@ pub(crate) fn load_animate_textures_taking(
 }
 
 fn load_animate_textures_with(
-    dir: &Path,
+    files: &AtlasFiles,
     atlas: &AnimateAtlas,
     baked: Vec<Image>,
     pixel_nearest: bool,
@@ -169,15 +169,13 @@ fn load_animate_textures_with(
     HashMap<String, usize>,
 ) {
     let (atlas_layouts, indices) = atlas.build_layouts();
-    let disk_count = atlas.spritemap_count.max(1);
     let mut baked_iter = baked.into_iter();
     let textures = atlas_layouts
         .into_iter()
         .enumerate()
         .map(|(i, layout)| {
-            let tex = if i < disk_count {
-                let img_rel =
-                    mods.to_asset_server_path(&dir.join(format!("spritemap{}.png", i + 1)));
+            let tex = if let Some(sheet) = files.sheets.get(i) {
+                let img_rel = mods.to_asset_server_path(&sheet.png);
                 let handle: Handle<Image> =
                     load_texture(asset_server, img_rel, TextureLoad::atlas(pixel_nearest));
                 if let Some(tr) = preload.as_deref_mut() {
@@ -211,15 +209,15 @@ pub(super) fn get_or_load_animate(
     if let Some(hit) = caches.atlas_cache.get(raw_path) {
         return Some(hit.clone());
     }
-    let dir = char_rel_candidates(ctx.char_id, raw_path)
+    let files = char_rel_candidates(ctx.char_id, raw_path)
         .into_iter()
         .find_map(|rel_dir| {
-            let dir = ctx.mods.resolve_dir(&rel_dir)?;
-            (dir.join("Animation.json").is_file() && dir.join("spritemap1.png").is_file())
-                .then_some(dir)
+            let files = ctx.mods.resolve_atlas(&rel_dir)?;
+            let first = files.sheets.first()?;
+            (files.animation.is_file() && first.png.is_file()).then_some(files)
         })?;
-    let mut atlas = AnimateAtlas::from_dir(&dir).ok()?;
-    let asset_key = format!("animate:{}", dir.to_string_lossy());
+    let mut atlas = AnimateAtlas::load(&files).ok()?;
+    let asset_key = format!("animate:{}", files.dir.to_string_lossy());
     if let Some(existing_idx) = sources.iter().position(|s| s.asset_key == asset_key) {
         let (_, indices) = atlas.build_layouts();
         // The textures (including baked sheets) are already uploaded for this source.
@@ -229,7 +227,7 @@ pub(super) fn get_or_load_animate(
         return Some(val);
     }
     let (textures, indices) = load_animate_textures_taking(
-        &dir,
+        &files,
         &mut atlas,
         ctx.is_pixel,
         ctx.mods,

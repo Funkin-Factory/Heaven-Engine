@@ -10,7 +10,7 @@ use crate::core::audio::backend::AudioSource;
 use crate::core::missing_assets::report_missing;
 use crate::mods::ModRegistry;
 use crate::play::song::{
-    resolve_chart_file, resolve_preview_range, song_asset_path_in, song_difficulty_charts,
+    read_chart_file, resolve_preview_range, song_asset_path_in, song_difficulty_charts,
 };
 use crate::utils::conductor::SongTimeChange;
 
@@ -182,9 +182,9 @@ fn resolve_song_preview_meta(
     difficulty: &str,
     variation: &str,
 ) -> PendingPreviewMeta {
-    let charts = resolve_chart_file(mods, song_id, "meta.json")
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|raw| song_difficulty_charts(song_id, &raw).ok())
+    let charts = read_chart_file(mods, song_id, "meta.json")
+        .ok()
+        .and_then(|file| song_difficulty_charts(song_id, &file.text).ok())
         .map(|s| s.charts)
         .unwrap_or_default();
     let picked = charts

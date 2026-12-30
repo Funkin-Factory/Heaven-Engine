@@ -256,13 +256,16 @@ pub fn attach_stage_and_character_shaders(
         let mut initial_blend: Option<FunkinBlendMode> = None;
         if let Some(StageInitialBlend(mode)) = initial_blend_opt {
             commands.entity(entity).remove::<StageInitialBlend>();
-            if let Some(kind) = StagePostOverlayKind::parse(mode) {
-                commands
-                    .entity(entity)
-                    .insert(StagePostOverlayProp { kind });
-                continue;
-            }
-            initial_blend = Some(FunkinBlendMode::parse(mode));
+            initial_blend = Some(match StagePostOverlayKind::parse(mode) {
+                Some(kind) if composite_opt.is_some() => kind.for_texture_atlas(),
+                Some(kind) => {
+                    commands
+                        .entity(entity)
+                        .insert(StagePostOverlayProp::new(kind));
+                    continue;
+                }
+                None => FunkinBlendMode::parse(mode),
+            });
         }
 
         let Some(blend) = initial_blend.filter(|&b| b != FunkinBlendMode::Normal) else {

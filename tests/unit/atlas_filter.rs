@@ -15,7 +15,7 @@ fn filtered_elements(layers: &[AnimateTimelineLayer]) -> usize {
 /// into blurred sprites at load time instead of drawing as hard-edged shapes.
 #[test]
 fn blurred_symbols_are_baked_into_soft_sprites() {
-    let atlas = AnimateAtlas::from_dir(PICO_LOSS).expect("load pico loss atlas");
+    let atlas = AnimateAtlas::load(&PICO_LOSS.into()).expect("load pico loss atlas");
 
     let remaining = filtered_elements(&atlas.main_layers)
         + atlas
@@ -66,7 +66,7 @@ fn bta_array_filters_parse_and_bake_for_weekend1_atlases() {
         "assets/gameplay/characters/pico-blazin/pico-blazin",
         "assets/gameplay/characters/darnell-blazin/darnell-blazin",
     ] {
-        let atlas = AnimateAtlas::from_dir(dir).unwrap_or_else(|e| panic!("load {dir}: {e}"));
+        let atlas = AnimateAtlas::load(&dir.into()).unwrap_or_else(|e| panic!("load {dir}: {e}"));
         assert!(!atlas.sprites.is_empty(), "{dir}: empty sprites");
         assert!(!atlas.main_layers.is_empty(), "{dir}: empty main_layers");
         assert!(
@@ -80,7 +80,7 @@ fn bta_array_filters_parse_and_bake_for_weekend1_atlases() {
 
     // Frame label lookup falls back to ASCII case-insensitive matching so `"can shot"` resolves
     // to the `"Can Shot"` label (frames 26..43) instead of falling back to the full timeline.
-    let can = AnimateAtlas::from_dir("assets/gameplay/songs/2hot/spraycan")
+    let can = AnimateAtlas::load(&"assets/gameplay/songs/2hot/spraycan".into())
         .expect("load 2hot spraycan atlas");
     assert_eq!(
         can.find_frame_label_indices("Can Shot"),

@@ -29,6 +29,7 @@ use bevy::render::{
     },
 };
 
+use super::defs::FunkinBlendMode;
 use super::rain_post::RainCameraEffect;
 
 /// Maximum number of active `StagePostOverlayProp` layers composited in a single post-process pass.
@@ -37,7 +38,7 @@ pub const MAX_STAGE_POST_OVERLAYS: usize = 4;
 
 /// Blend mode handled by the stage camera post-process pass in sRGB space.
 ///
-/// OpenFL / Flash (`BlendMode.OVERLAY`, `BlendMode.HARDLIGHT`, `BlendMode.ADD`) evaluates these
+/// OpenFL / Flash (`BlendMode.OVERLAY`, `HARDLIGHT`, `ADD`, `DIFFERENCE`) evaluates these
 /// blend formulas directly on gamma-encoded sRGB `[0, 1]` channels rather than linear light.
 /// The cameras composite in sRGB (`core::render::compositing`), so the scene texture already
 /// holds sRGB values; the shader converts only the overlay texels (sampled as linear) to sRGB.
@@ -47,6 +48,7 @@ pub enum StagePostOverlayKind {
     Overlay = 0,
     HardLight = 1,
     SrgbAdd = 2,
+    Difference = 3,
 }
 
 impl StagePostOverlayKind {
@@ -56,7 +58,17 @@ impl StagePostOverlayKind {
             "overlay" => Some(Self::Overlay),
             "hardlight" | "hard_light" => Some(Self::HardLight),
             "srgb_add" | "srgb-add" => Some(Self::SrgbAdd),
+            "difference" => Some(Self::Difference),
             _ => None,
+        }
+    }
+
+    /// Closest blend for a texture atlas prop: it is made of many sprites, and the pass draws one
+    /// texture per prop.
+    pub fn for_texture_atlas(self) -> FunkinBlendMode {
+        match self {
+            Self::SrgbAdd => FunkinBlendMode::Add,
+            Self::Overlay | Self::HardLight | Self::Difference => FunkinBlendMode::Screen,
         }
     }
 }
@@ -66,11 +78,30 @@ impl StagePostOverlayKind {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct StagePostOverlayProp {
     pub kind: StagePostOverlayKind,
+    /// The atlas frame on screen; `None` while the prop draws its whole texture.
+    pub frame: Option<OverlayFrame>,
+}
+
+impl StagePostOverlayProp {
+    pub fn new(kind: StagePostOverlayKind) -> Self {
+        Self { kind, frame: None }
+    }
+}
+
+/// Where an animated prop shows its current atlas frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OverlayFrame {
+    /// Centre of the trimmed frame in the prop's world, before its scroll factor.
+    pub center: [f32; 2],
+    /// The frame is stored on its side in the atlas.
+    pub rotated: bool,
 }
 
 #[derive(Clone, Copy, ShaderType, Default, Debug, PartialEq)]
 pub struct StageOverlaySlot {
     pub rect: Vec4,
+    /// Part of the texture that is drawn: `(left, top, width, height)`.
+    pub uv: Vec4,
     pub params: Vec4,
     pub tint_and_flip: Vec4,
 }

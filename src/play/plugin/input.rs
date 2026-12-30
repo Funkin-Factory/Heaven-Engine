@@ -1,6 +1,8 @@
 use bevy::prelude::*;
 
-use crate::input::{Action, Controls, PreciseInputManager, keycode_aliases, primary_keycode_name};
+use crate::input::{
+    Action, Controls, PreciseInputManager, collect_key_names, primary_keycode_name,
+};
 use crate::mods::{ModRegistry, ModStore};
 use crate::scripting::{HookKind, ScriptCommand, ScriptEvent, ScriptHost};
 use crate::ui::script_errors::ScriptErrorOverlay;
@@ -98,18 +100,10 @@ pub(super) fn handle_play_input(
         return;
     }
 
-    state.script_keys_down.clear();
-    for k in keys.get_pressed() {
-        state.script_keys_down.extend(keycode_aliases(*k));
-    }
-    state.script_keys_hit.clear();
-    for k in keys.get_just_pressed() {
-        state.script_keys_hit.extend(keycode_aliases(*k));
-    }
-    state.script_keys_up.clear();
-    for k in keys.get_just_released() {
-        state.script_keys_up.extend(keycode_aliases(*k));
-    }
+    let (k_down, k_hit, k_up) = collect_key_names(&keys);
+    state.script_keys_down = k_down;
+    state.script_keys_hit = k_hit;
+    state.script_keys_up = k_up;
     let (c_down, c_hit, c_up) = controls.collect_active_names(&keys);
     state.script_ctrls_down = c_down;
     state.script_ctrls_hit = c_hit;

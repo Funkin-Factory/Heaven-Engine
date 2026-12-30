@@ -280,7 +280,8 @@ impl CharacterActor {
         }
     }
 
-    /// Forces a named Animate atlas symbol to render at `frame`. Pass `frame < 0` to remove
+    /// Forces a named Animate atlas symbol to render at `frame`; a frame past its last one
+    /// hides it. Pass `frame < 0` to remove
     /// the override for that symbol and resume normal timeline playback.
     pub fn set_symbol_frame(&mut self, symbol: &str, frame: i32) {
         let key = symbol.trim();

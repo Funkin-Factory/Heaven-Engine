@@ -6,7 +6,7 @@ use crate::scripting::api::{
 };
 use crate::scripting::value::ScriptValue;
 
-use super::bindings::{ScriptApiEntry, arg, arg_f32, arg_f64, arg_i64, arg_str};
+use super::bindings::{ScriptApiEntry, arg, arg_bool, arg_f32, arg_f64, arg_i64, arg_str};
 use super::context::ScriptContext;
 
 fn spawn_text_impl(
@@ -131,10 +131,35 @@ fn api_text_style(ctx: &mut ScriptContext, args: &[ScriptValue]) -> Result<Scrip
     Ok(ScriptValue::Null)
 }
 
+fn api_set_text_width(
+    ctx: &mut ScriptContext,
+    args: &[ScriptValue],
+) -> Result<ScriptValue, String> {
+    let width_px = arg_f32(args, 1)?;
+    let align = match args.get(2) {
+        None | Some(ScriptValue::Null) => None,
+        Some(_) => Some(arg_str(args, 2)?.to_string()),
+    };
+    ctx.commands.push(ScriptCommand::SetTextWidth {
+        id: arg_str(args, 0)?.to_string(),
+        width_px: (width_px > 0.0).then_some(width_px),
+        align,
+    });
+    Ok(ScriptValue::Null)
+}
+
 fn api_text_font(ctx: &mut ScriptContext, args: &[ScriptValue]) -> Result<ScriptValue, String> {
     ctx.commands.push(ScriptCommand::SetTextFont {
         id: arg_str(args, 0)?.to_string(),
         font: arg_str(args, 1)?.to_string(),
+    });
+    Ok(ScriptValue::Null)
+}
+
+fn api_text_shadow(ctx: &mut ScriptContext, args: &[ScriptValue]) -> Result<ScriptValue, String> {
+    ctx.commands.push(ScriptCommand::SetTextShadow {
+        id: arg_str(args, 0)?.to_string(),
+        visible: arg_bool(args, 1)?,
     });
     Ok(ScriptValue::Null)
 }
@@ -454,6 +479,8 @@ pub(crate) fn api_entries() -> Vec<ScriptApiEntry> {
         ScriptApiEntry::new(&["get_text"], &[1], api_get_text),
         ScriptApiEntry::new(&["text_style"], &[3, 4], api_text_style),
         ScriptApiEntry::new(&["text_font"], &[2], api_text_font),
+        ScriptApiEntry::new(&["text_shadow"], &[2], api_text_shadow),
+        ScriptApiEntry::new(&["set_text_width"], &[2, 3], api_set_text_width),
         ScriptApiEntry::new(&["subtitle_srt"], &[1, 2], api_subtitle_srt),
         ScriptApiEntry::new(&["subtitle_lrc"], &[1, 2], api_subtitle_lrc),
         ScriptApiEntry::new(&["subtitle_load"], &[1, 2], api_subtitle_load),

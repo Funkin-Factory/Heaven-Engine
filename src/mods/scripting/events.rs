@@ -69,6 +69,9 @@ pub enum HookKind {
     /// A Freeplay song is about to start (cancelable; `song`, `difficulty`, `variation`,
     /// `character`, `level`, `random`, `instrumental`).
     FreeplayConfirm,
+    /// Accept pressed on a locked Freeplay song (cancelable; `song`, `difficulty`,
+    /// `variation`, `character`, `level`). Canceling mutes the engine's sound.
+    FreeplayLocked,
     /// Freeplay closed (`song`, `difficulty`, `character`).
     FreeplayClose,
     Custom(String),
@@ -124,6 +127,7 @@ impl HookKind {
             Self::FreeplaySelect => "on_freeplay_select",
             Self::FreeplayInstrumentals => "on_freeplay_instrumentals",
             Self::FreeplayConfirm => "on_freeplay_confirm",
+            Self::FreeplayLocked => "on_freeplay_locked",
             Self::FreeplayClose => "on_freeplay_close",
             Self::Custom(name) => name.as_str(),
         }

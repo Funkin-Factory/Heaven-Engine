@@ -4,6 +4,7 @@ mod capture;
 mod hud_audio;
 #[cfg(test)]
 pub(crate) use hud_audio::{BOTPLAY_TEXT, botplay_text_layout};
+pub(crate) use hud_audio::{TaggedScriptSound, script_sound_active};
 mod input;
 mod load_failure;
 mod load_pipeline;

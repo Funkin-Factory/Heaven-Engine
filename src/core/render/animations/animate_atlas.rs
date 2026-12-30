@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::PathBuf;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::Image;
@@ -119,14 +119,52 @@ pub struct AnimateAtlas {
     pub baked_sheets: Vec<BakedSheetImage>,
 }
 
-impl AnimateAtlas {
-    pub fn from_dir(dir: impl AsRef<Path>) -> Result<Self, String> {
-        let dir = dir.as_ref();
-        let anim_path = dir.join("Animation.json");
+/// The files of a texture atlas. Mods can replace each one, so they may be in different folders
+/// (see `ModRegistry::resolve_atlas`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AtlasFiles {
+    /// The atlas folder, in the highest mod that has it.
+    pub dir: PathBuf,
+    pub animation: PathBuf,
+    /// `spritemap1`, `spritemap2`... At least one, which may not exist.
+    pub sheets: Vec<AtlasSheetFiles>,
+}
 
-        let anim_raw = fs::read_to_string(&anim_path).map_err(|e| {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AtlasSheetFiles {
+    pub json: PathBuf,
+    pub png: PathBuf,
+}
+
+impl From<PathBuf> for AtlasFiles {
+    /// An atlas with all its files in `dir`.
+    fn from(dir: PathBuf) -> Self {
+        let sheet = |number: usize| AtlasSheetFiles {
+            json: dir.join(format!("spritemap{number}.json")),
+            png: dir.join(format!("spritemap{number}.png")),
+        };
+        let mut sheets = vec![sheet(1)];
+        sheets.extend((2..).map(sheet).take_while(|sheet| sheet.json.is_file()));
+        Self {
+            animation: dir.join("Animation.json"),
+            sheets,
+            dir,
+        }
+    }
+}
+
+impl From<&str> for AtlasFiles {
+    fn from(dir: &str) -> Self {
+        PathBuf::from(dir).into()
+    }
+}
+
+impl AnimateAtlas {
+    pub fn load(files: &AtlasFiles) -> Result<Self, String> {
+        let anim_path = &files.animation;
+        let anim_raw = fs::read_to_string(anim_path).map_err(|e| {
             crate::core::missing_assets::report_if_broken(
-                &anim_path,
+                anim_path,
                 crate::core::missing_assets::io_reason(&e),
             );
             format!("failed to read {}: {e}", anim_path.display())
@@ -134,7 +172,7 @@ impl AnimateAtlas {
         let anim_json: AnimationJsonRoot =
             serde_json::from_str(anim_raw.trim_start_matches('\u{feff}')).map_err(|e| {
                 crate::core::missing_assets::report_missing_file(
-                    &anim_path,
+                    anim_path,
                     format!("invalid JSON: {e}"),
                 );
                 format!("failed to parse {}: {e}", anim_path.display())
@@ -143,22 +181,21 @@ impl AnimateAtlas {
         let mut sprites = Vec::new();
         let mut sprite_lookup = HashMap::new();
         let mut spritemap_count = 0usize;
-        let mut idx = 1usize;
-        loop {
-            let spritemap_path = dir.join(format!("spritemap{idx}.json"));
+        for AtlasSheetFiles {
+            json: spritemap_path,
+            ..
+        } in &files.sheets
+        {
             if !spritemap_path.is_file() {
-                if idx == 1 {
-                    crate::core::missing_assets::report_missing_file(&spritemap_path, "not found");
-                    return Err(format!("failed to find {}", spritemap_path.display()));
-                }
-                break;
+                crate::core::missing_assets::report_missing_file(spritemap_path, "not found");
+                return Err(format!("failed to find {}", spritemap_path.display()));
             }
-            let sprite_raw = fs::read_to_string(&spritemap_path)
+            let sprite_raw = fs::read_to_string(spritemap_path)
                 .map_err(|e| format!("failed to read {}: {e}", spritemap_path.display()))?;
             let sprite_json: SpritemapJsonRoot =
                 serde_json::from_str(sprite_raw.trim_start_matches('\u{feff}')).map_err(|e| {
                     crate::core::missing_assets::report_missing_file(
-                        &spritemap_path,
+                        spritemap_path,
                         format!("invalid JSON: {e}"),
                     );
                     format!("failed to parse {}: {e}", spritemap_path.display())
@@ -181,7 +218,6 @@ impl AnimateAtlas {
                     spritemap_idx: map_idx,
                 });
             }
-            idx += 1;
         }
 
         let stage_matrix = parse_stage_matrix(anim_json.animation.stage_instance);
@@ -213,8 +249,8 @@ impl AnimateAtlas {
             symbols,
             baked_sheets: Vec::new(),
         };
-        super::atlas_mask::bake_clipped_layers(&mut atlas, dir);
-        super::atlas_filter::bake_filtered_symbols(&mut atlas, dir);
+        super::atlas_mask::bake_clipped_layers(&mut atlas, files);
+        super::atlas_filter::bake_filtered_symbols(&mut atlas, files);
         Ok(atlas)
     }
 

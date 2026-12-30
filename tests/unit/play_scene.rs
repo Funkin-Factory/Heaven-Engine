@@ -74,10 +74,10 @@ fn camera_shake_scales_flixel_intensity_by_viewport_dimensions() {
     use crate::utils::constants::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
     let mut state = PlayState::new(PlayStateParams::default());
-    state.camera.shake_intensity = 0.01;
-    state.camera.shake_timer_s = 1.0;
-    state.camera.hud_shake_intensity = 0.01;
-    state.camera.hud_shake_timer_s = 1.0;
+    state.camera.shake.intensity = 0.01;
+    state.camera.shake.timer_s = 1.0;
+    state.camera.hud_shake.intensity = 0.01;
+    state.camera.hud_shake.timer_s = 1.0;
 
     let mut max_game_x = 0.0_f32;
     let mut max_game_y = 0.0_f32;
@@ -85,10 +85,10 @@ fn camera_shake_scales_flixel_intensity_by_viewport_dimensions() {
     let mut max_hud_y = 0.0_f32;
     for _ in 0..20 {
         state.advance_tweens(1.0 / 60.0);
-        max_game_x = max_game_x.max(state.camera.shake_offset[0].abs());
-        max_game_y = max_game_y.max(state.camera.shake_offset[1].abs());
-        max_hud_x = max_hud_x.max(state.camera.hud_shake_offset[0].abs());
-        max_hud_y = max_hud_y.max(state.camera.hud_shake_offset[1].abs());
+        max_game_x = max_game_x.max(state.camera.shake.offset[0].abs());
+        max_game_y = max_game_y.max(state.camera.shake.offset[1].abs());
+        max_hud_x = max_hud_x.max(state.camera.hud_shake.offset[0].abs());
+        max_hud_y = max_hud_y.max(state.camera.hud_shake.offset[1].abs());
     }
 
     assert!(max_game_x > 1.0 && max_game_x <= 0.01 * SCREEN_WIDTH + 1e-3);
@@ -98,8 +98,8 @@ fn camera_shake_scales_flixel_intensity_by_viewport_dimensions() {
 
     // Expiring the timer zeroes both offsets cleanly.
     state.advance_tweens(1.0);
-    assert_eq!(state.camera.shake_offset, [0.0, 0.0]);
-    assert_eq!(state.camera.hud_shake_offset, [0.0, 0.0]);
+    assert_eq!(state.camera.shake.offset, [0.0, 0.0]);
+    assert_eq!(state.camera.hud_shake.offset, [0.0, 0.0]);
 }
 
 #[test]

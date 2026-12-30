@@ -58,6 +58,7 @@ pub struct ReceptorMods {
     scale: [f32; 2],
     angle_deg: f32,
     alpha: f32,
+    visible: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -73,7 +74,10 @@ pub struct ReceptorState {
     pub mod_offset: [f32; 2],
     pub mod_scale: [f32; 2],
     pub mod_angle_deg: f32,
+    /// Opacity of the whole lane: receptor, notes, holds and splashes.
     pub mod_alpha: f32,
+    /// `receptor_visible`: false hides the receptor alone, its notes stay.
+    pub mod_visible: bool,
 }
 
 impl ReceptorState {
@@ -91,6 +95,7 @@ impl ReceptorState {
             mod_scale: [1.0, 1.0],
             mod_angle_deg: 0.0,
             mod_alpha: 1.0,
+            mod_visible: true,
         }
     }
 
@@ -99,6 +104,7 @@ impl ReceptorState {
         self.mod_scale = [1.0, 1.0];
         self.mod_angle_deg = 0.0;
         self.mod_alpha = 1.0;
+        self.mod_visible = true;
     }
 
     pub fn mods(&self) -> ReceptorMods {
@@ -107,6 +113,7 @@ impl ReceptorState {
             scale: self.mod_scale,
             angle_deg: self.mod_angle_deg,
             alpha: self.mod_alpha,
+            visible: self.mod_visible,
         }
     }
 
@@ -115,6 +122,7 @@ impl ReceptorState {
         self.mod_scale = mods.scale;
         self.mod_angle_deg = mods.angle_deg;
         self.mod_alpha = mods.alpha;
+        self.mod_visible = mods.visible;
     }
 
     pub fn play_static(&mut self) {

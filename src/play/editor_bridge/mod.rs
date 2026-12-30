@@ -908,7 +908,6 @@ pub fn handle_menu_request(
                 ActiveScene::MainMenu => match menu {
                     Some(menu) if menu.active => {
                         menu.sub_screen = target;
-                        menu.overlay_dirty = true;
                     }
                     _ => {
                         let Some(return_screen) = return_screen_for(target) else {
@@ -1024,7 +1023,6 @@ pub(crate) fn preview_freeplay_rank_response(
         old_rank,
     });
     menu.sub_screen = MainMenuSubScreen::FreeplaySelect;
-    menu.overlay_dirty = true;
     EditorResponse::ok(id, json!({ "queued": true, "songId": song_id }))
 }
 

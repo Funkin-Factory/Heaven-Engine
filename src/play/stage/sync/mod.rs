@@ -12,7 +12,11 @@ use crate::play::characters::behavior::CompositeRenderTarget;
 
 use super::schema::StageCoordMode;
 
+pub(crate) use composite::{StagePiecesQuery, StageQuadsQuery};
 pub use spawn::spawn_stage_props;
+pub(crate) use systems::{
+    AnimatedPropsQuery, PropView, ScriptTextsQuery, draw_props, draw_script_texts,
+};
 pub use systems::{sync_script_texts, sync_stage_props};
 
 #[derive(Component)]
@@ -45,7 +49,7 @@ pub struct StageCompositePiece;
 
 #[derive(Component)]
 pub struct StageCompositeProp {
-    pub atlas_dir: Option<std::path::PathBuf>,
+    pub atlas_files: Option<crate::core::render::animations::AtlasFiles>,
     pub textures: Vec<(Handle<Image>, Handle<TextureAtlasLayout>)>,
     pub clips: HashMap<String, CompositeClip>,
     pub bounds_min: [f32; 2],

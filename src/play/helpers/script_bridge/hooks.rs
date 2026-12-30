@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::mods::{ModRegistry, ModStore};
 use crate::play::events::apply_notekind_to_play_state;
 use crate::play::notes::data::{NoteDirection, NoteKind, SongNoteData};
-use crate::play::notes::strum::{CharNoteSignal, Strumline};
+use crate::play::notes::strum::{CharNoteSignal, HoldCoverCmd, Strumline};
 use crate::scripting::{HookKind, ScriptCommand, ScriptEvent, ScriptHost, ScriptValue};
 use crate::utils::constants::{HEALTH_MAX, HEALTH_MIN, KEY_COUNT};
 
@@ -425,6 +425,9 @@ impl PlayState {
                         && let Some(n) = self.opponent_strumline.notes.get_mut(note_idx as usize)
                         && n.data.id == note_id
                     {
+                        // Missed, not pending: a pending note would be hit again next frame.
+                        n.has_missed = true;
+                        n.handled_miss = true;
                         n.has_been_hit = false;
                         n.killed = false;
                         n.desaturated = false;
@@ -440,6 +443,13 @@ impl PlayState {
                         && slot.is_some_and(|h| h.note_id == note_id)
                     {
                         *slot = None;
+                        self.opponent_strumline
+                            .pending_hold_covers
+                            .push(HoldCoverCmd::Kill(NoteDirection::from_int(dir_i as i32)));
+                    }
+                    if dir_i >= 0 {
+                        self.opponent_strumline
+                            .play_static(NoteDirection::from_int(dir_i as i32));
                     }
                     if let Some(vb) = orig.get_f64("vocals_before") {
                         self.opponent_vocals_volume = vb;

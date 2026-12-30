@@ -1,5 +1,5 @@
 use crate::play::hud::elements::HudElement;
-use crate::scripting::api::{ScriptCommand, TweenProp, TweenTarget, parse_hex_rgba};
+use crate::scripting::api::{ScriptCommand, ShakeCamera, TweenProp, TweenTarget, parse_hex_rgba};
 use crate::scripting::value::ScriptValue;
 
 use super::bindings::{
@@ -240,21 +240,24 @@ fn api_hud_turn(ctx: &mut ScriptContext, args: &[ScriptValue]) -> Result<ScriptV
 fn push_shake(
     ctx: &mut ScriptContext,
     args: &[ScriptValue],
-    hud: bool,
+    camera: ShakeCamera,
 ) -> Result<ScriptValue, String> {
     ctx.commands.push(ScriptCommand::CameraShake {
         intensity: arg_f32(args, 0)?,
         duration_s: arg_f64(args, 1)?.max(0.0),
-        hud,
+        camera,
     });
     Ok(ScriptValue::Null)
 }
 
 fn api_shake(ctx: &mut ScriptContext, args: &[ScriptValue]) -> Result<ScriptValue, String> {
-    push_shake(ctx, args, false)
+    push_shake(ctx, args, ShakeCamera::Stage)
 }
 fn api_hud_shake(ctx: &mut ScriptContext, args: &[ScriptValue]) -> Result<ScriptValue, String> {
-    push_shake(ctx, args, true)
+    push_shake(ctx, args, ShakeCamera::Hud)
+}
+fn api_overlay_shake(ctx: &mut ScriptContext, args: &[ScriptValue]) -> Result<ScriptValue, String> {
+    push_shake(ctx, args, ShakeCamera::Overlay)
 }
 
 fn push_flash(
@@ -603,6 +606,7 @@ pub(crate) fn api_entries() -> Vec<ScriptApiEntry> {
         ScriptApiEntry::new(&["set_hud_pos"], &[2], api_set_hud_pos),
         ScriptApiEntry::new(&["shake"], &[2], api_shake),
         ScriptApiEntry::new(&["hud_shake"], &[2], api_hud_shake),
+        ScriptApiEntry::new(&["overlay_shake"], &[2], api_overlay_shake),
         ScriptApiEntry::new(&["flash"], &[2], api_flash),
         ScriptApiEntry::new(&["game_flash"], &[2], api_game_flash),
         ScriptApiEntry::new(&["fade"], &[3, 4], api_fade),

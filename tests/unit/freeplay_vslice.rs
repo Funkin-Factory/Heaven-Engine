@@ -588,3 +588,19 @@ fn a_rating_image_is_centred_on_the_digit_it_replaces() {
         [456.0, 22.0]
     );
 }
+
+#[test]
+fn atlas_frames_are_found_when_the_animation_name_ends_in_a_digit() {
+    use crate::ui::freeplay::vslice::is_frame_of;
+
+    assert!(is_frame_of("new0003", "new"));
+    assert!(is_frame_of(
+        "LOCK FULL 1 instance 10007",
+        "LOCK FULL 1 instance 1"
+    ));
+    assert!(!is_frame_of(
+        "LOCK FULL 2 instance 20007",
+        "LOCK FULL 2 instance 1"
+    ));
+    assert!(!is_frame_of("news0003", "new"));
+}

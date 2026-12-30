@@ -13,20 +13,26 @@ use bevy::prelude::*;
 
 use crate::core::preferences::UserPreferences;
 use crate::core::save::{GameSave, SavedScores};
+use crate::input::Controls;
 use crate::mods::{ModRegistry, ModStore, ScriptScope};
+use crate::play::plugin::TaggedScriptSound;
+use crate::play::stage::{DynamicScriptProp, DynamicScriptText, StageCompositeProp};
 use crate::scripting::ScriptHost;
-use crate::scripting::api::{LogLevel, ScriptCommand, ScriptStateSnapshot};
+use crate::scripting::api::{
+    CreditsEntry, LogLevel, ScriptCommand, ScriptPlayerInfo, ScriptStateSnapshot, TitleSprite,
+};
 use crate::scripting::events::{HookKind, ScriptEvent};
 use crate::scripting::value::ScriptValue;
 
 use super::main_menu::{MainMenuState, MainMenuSubScreen};
-use super::menu_shared::{ActiveScene, AppScene};
+use super::menu_shared::{ActiveScene, AppScene, MenuSharedState};
+use super::menu_stage::{MenuStage, clear_menu_stage, draw_menu_props, draw_menu_texts};
 
 /// Engine name, first in the left watermark of the main menu. Scripts read it there too.
 pub(crate) const DEFAULT_WATERMARK: &str = "Heaven Engine (Friday Night Funkin')";
 
 /// Menu hooks; a script needs one of them to run on menu screens.
-const MENU_HOOKS: [HookKind; 8] = [
+const MENU_HOOKS: [HookKind; 9] = [
     HookKind::StateChangeEnd,
     HookKind::MenuUpdate,
     HookKind::StorySelectionChange,
@@ -34,6 +40,7 @@ const MENU_HOOKS: [HookKind; 8] = [
     HookKind::FreeplaySelect,
     HookKind::FreeplayInstrumentals,
     HookKind::FreeplayConfirm,
+    HookKind::FreeplayLocked,
     HookKind::FreeplayClose,
 ];
 
@@ -215,6 +222,8 @@ pub struct MenuScriptLook {
     sticker_pack: Option<String>,
     /// Freeplay lock state keyed by lowercase song id.
     pub freeplay_locked: HashMap<String, bool>,
+    /// Songs with the NEW tag: `<song>` or `<song>:<difficulty>` (lowercase) to on or off.
+    freeplay_new: HashMap<String, bool>,
     /// Freeplay sort priority keyed by lowercase song id (lower sorts first; default `0`).
     pub freeplay_order: HashMap<String, i32>,
     /// Story Mode sort priority keyed by lowercase level id (lower sorts first; default `0`).
@@ -239,12 +248,23 @@ pub struct MenuScriptLook {
     pub title_bg: Option<(String, f32)>,
     /// Extra title intro text pairs appended before random selection.
     pub extra_intro_texts: Vec<[String; 2]>,
+    /// Intro text pairs to pick from instead of the game's and the extra ones.
+    pub(crate) only_intro_texts: Vec<[String; 2]>,
+    /// Sprites in place of the title's logo and of Girlfriend.
+    pub(crate) title_logo: Option<TitleSprite>,
+    pub(crate) title_dancer: Option<TitleSprite>,
+    /// Videos the title plays after a while, before the game's.
+    pub(crate) attract_videos: Vec<String>,
+    /// Entries at the top of the credits.
+    pub(crate) credits_entries: Vec<CreditsEntry>,
     /// Per-level Story Mode overrides keyed by lowercase level id.
     pub story_level_overrides: HashMap<String, StoryLevelOverride>,
     /// Per-level selectable Story Mode variations keyed by lowercase level id.
     pub story_level_variations: HashMap<String, Vec<String>>,
     /// Window title a menu script set (`set_window_title`); `None` for the engine's own.
     pub window_title: Option<String>,
+    /// A script holds the main menu screens (`set_menu_input(false)`) until the screen changes.
+    input_held: bool,
     /// A song a menu script asked to play (`load_song`), for the main menu to start.
     requested_launch: Option<ScriptSongLaunch>,
     /// Bumped on every change so screens know to refresh.
@@ -268,6 +288,29 @@ impl MenuScriptLook {
     pub fn is_freeplay_locked(&self, song_id: &str) -> bool {
         self.freeplay_locked
             .get(&song_id.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Puts or takes the NEW tag of a song, or of one of its difficulties.
+    pub fn set_freeplay_new(&mut self, song_id: &str, difficulty: Option<&str>, is_new: bool) {
+        let mut key = song_id.to_ascii_lowercase();
+        if let Some(difficulty) = difficulty {
+            key.push(':');
+            key.push_str(&difficulty.to_ascii_lowercase());
+        }
+        if self.freeplay_new.insert(key, is_new).unwrap_or(false) != is_new {
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+
+    /// Whether `song_id` has the NEW tag on `difficulty`, whose own mark goes first.
+    pub fn is_freeplay_new(&self, song_id: &str, difficulty: &str) -> bool {
+        let song = song_id.to_ascii_lowercase();
+        let exact = format!("{song}:{}", difficulty.to_ascii_lowercase());
+        self.freeplay_new
+            .get(&exact)
+            .or_else(|| self.freeplay_new.get(&song))
             .copied()
             .unwrap_or(false)
     }
@@ -311,7 +354,7 @@ impl MenuScriptLook {
     }
 
     /// Returns a script-supplied Freeplay text override (`"title"`, `"ost"`, `"hint"`,
-    /// or `"capsule:<song_id>"`).
+    /// `"capsule:<song_id>"` or `"week:<song_id>"`).
     pub fn freeplay_text(&self, slot: &str) -> Option<&str> {
         self.freeplay_texts
             .get(&slot.to_ascii_lowercase())
@@ -369,6 +412,20 @@ impl MenuScriptLook {
     pub fn set_title_bg(&mut self, path: &str, scale: f32) {
         self.title_bg = (!path.is_empty()).then(|| (path.to_string(), scale));
         self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Adds a video for the title to play after a while; one already added is skipped.
+    pub(crate) fn add_attract_video(&mut self, path: &str) {
+        if !self.attract_videos.iter().any(|p| p == path) {
+            self.attract_videos.push(path.to_string());
+        }
+    }
+
+    /// Adds an entry to the credits; one already added is skipped.
+    pub(crate) fn add_credits_entry(&mut self, entry: &CreditsEntry) {
+        if !self.credits_entries.contains(entry) {
+            self.credits_entries.push(entry.clone());
+        }
     }
 
     /// Appends extra `[line1, line2]` pairs to the title intro text candidates.
@@ -620,6 +677,38 @@ impl MenuScriptLook {
                 self.generation = self.generation.wrapping_add(1);
                 return true;
             }
+            ScriptCommand::SetIntroTexts(pairs) => {
+                self.only_intro_texts.clone_from(pairs);
+                return true;
+            }
+            ScriptCommand::SetTitleLogo(sprite) => {
+                self.title_logo.clone_from(sprite);
+                return true;
+            }
+            ScriptCommand::SetTitleDancer(sprite) => {
+                self.title_dancer.clone_from(sprite);
+                return true;
+            }
+            ScriptCommand::AddAttractVideo(path) => {
+                self.add_attract_video(path);
+                return true;
+            }
+            ScriptCommand::AddCreditsEntry(entry) => {
+                self.add_credits_entry(entry);
+                return true;
+            }
+            ScriptCommand::SetFreeplayNew {
+                song_id,
+                difficulty,
+                is_new,
+            } => {
+                self.set_freeplay_new(song_id, difficulty.as_deref(), *is_new);
+                return true;
+            }
+            ScriptCommand::SetMenuInput(enabled) => {
+                self.input_held = !enabled;
+                return true;
+            }
             ScriptCommand::SetFreeplayText { slot, text } => {
                 let key = slot.to_ascii_lowercase();
                 // Freeplay reads these every frame: changing them must not rebuild the screen.
@@ -744,6 +833,16 @@ impl MenuScriptLook {
         true
     }
 
+    /// Whether `load_song` asked for a song that has not started yet.
+    pub(crate) fn has_requested_launch(&self) -> bool {
+        self.requested_launch.is_some()
+    }
+
+    /// Whether a script holds the main menu screens, e.g. while its own popup is open.
+    pub fn is_input_held(&self) -> bool {
+        self.input_held
+    }
+
     /// Image for the Story Mode difficulty `difficulty` of `level`, if a script set one. The
     /// most specific entry wins: exact, then any difficulty of the level, then any level.
     pub fn story_diff_image(&self, level: &str, difficulty: &str) -> Option<String> {
@@ -798,6 +897,8 @@ pub struct MenuFrame<'a> {
     pub story_variation: &'a str,
     pub story_changed: bool,
     pub dt_s: f64,
+    /// What scripts have on screen and the keys pressed ([`MenuStage::snapshot`]).
+    pub stage: &'a ScriptStateSnapshot,
     /// The results screen's values, while it is open.
     pub results: Option<&'a crate::ui::results::ResultsSummary>,
 }
@@ -822,7 +923,7 @@ pub fn run_menu_hooks(
         ],
         window_title: look.window_title.clone(),
         dt_s: frame.dt_s,
-        ..ScriptStateSnapshot::default()
+        ..frame.stage.clone()
     };
     let mut ctx = host.make_context(snapshot, registry, store);
 
@@ -904,6 +1005,10 @@ pub struct MenuScriptRuntime {
     last_story: Option<(String, String, String)>,
     /// Song, difficulty, variation, character and level of the last Freeplay selection.
     last_freeplay: Option<(String, String, String, String, String)>,
+    /// What scripts had on screen in the last frame, for the hooks the main menu runs.
+    stage: ScriptStateSnapshot,
+    /// Sprite, text and sound commands of those hooks, for [`tick_menu_scripts_system`].
+    pending: Vec<ScriptCommand>,
 }
 
 impl MenuScriptRuntime {
@@ -935,12 +1040,11 @@ impl MenuScriptRuntime {
         let mut ev = pick
             .event(HookKind::FreeplayInstrumentals)
             .with_field("instrumentals", ScriptValue::List(ids));
-        let mut ctx = host.make_context(freeplay_snapshot(look), mods, store);
+        let mut ctx = host.make_context(freeplay_snapshot(look, &self.stage), mods, store);
         host.dispatch(&HookKind::FreeplayInstrumentals, &mut ev, &mut ctx);
         let ctx = host.finalize_context(ctx, store);
-        for cmd in ctx.commands {
-            let _ = look.apply(&cmd);
-        }
+        self.pending
+            .extend(ctx.commands.into_iter().filter(|cmd| !look.apply(cmd)));
         ev.get("instrumentals")
             .map_or(defaults, InstrumentalChoice::list_from_script)
     }
@@ -955,23 +1059,45 @@ impl MenuScriptRuntime {
         pick: &FreeplayPick<'_>,
         instrumental: &str,
     ) -> bool {
+        let ev = pick
+            .event(HookKind::FreeplayConfirm)
+            .with_field("instrumental", instrumental.to_string());
+        self.dispatch_cancelable(mods, store, look, ev, &HookKind::FreeplayConfirm)
+    }
+
+    /// Dispatches `on_freeplay_locked` when the player accepts a locked song. Returns `true` if
+    /// a script canceled it, to answer with its own sound.
+    pub(crate) fn dispatch_freeplay_locked(
+        &mut self,
+        mods: &ModRegistry,
+        store: &mut ModStore,
+        look: &mut MenuScriptLook,
+        pick: &FreeplayPick<'_>,
+    ) -> bool {
+        let ev = pick.event(HookKind::FreeplayLocked);
+        self.dispatch_cancelable(mods, store, look, ev, &HookKind::FreeplayLocked)
+    }
+
+    fn dispatch_cancelable(
+        &mut self,
+        mods: &ModRegistry,
+        store: &mut ModStore,
+        look: &mut MenuScriptLook,
+        mut ev: ScriptEvent,
+        kind: &HookKind,
+    ) -> bool {
         let Some(host) = self.host.as_mut() else {
             return false;
         };
-        if !host.has_hook_listeners(&HookKind::FreeplayConfirm) {
+        if !host.has_hook_listeners(kind) {
             return false;
         }
-        let mut ctx = host.make_context(freeplay_snapshot(look), mods, store);
-        let mut ev = pick
-            .event(HookKind::FreeplayConfirm)
-            .with_field("instrumental", instrumental.to_string());
-        host.dispatch(&HookKind::FreeplayConfirm, &mut ev, &mut ctx);
-        let canceled = ev.canceled;
+        let mut ctx = host.make_context(freeplay_snapshot(look, &self.stage), mods, store);
+        host.dispatch(kind, &mut ev, &mut ctx);
         let ctx = host.finalize_context(ctx, store);
-        for cmd in ctx.commands {
-            let _ = look.apply(&cmd);
-        }
-        canceled
+        self.pending
+            .extend(ctx.commands.into_iter().filter(|cmd| !look.apply(cmd)));
+        ev.canceled
     }
 
     /// The menu script host, once a menu screen created it.
@@ -991,7 +1117,7 @@ impl MenuScriptRuntime {
 }
 
 /// Snapshot the Freeplay hooks run with.
-fn freeplay_snapshot(look: &MenuScriptLook) -> ScriptStateSnapshot {
+fn freeplay_snapshot(look: &MenuScriptLook, stage: &ScriptStateSnapshot) -> ScriptStateSnapshot {
     ScriptStateSnapshot {
         menu_state: "freeplay".to_string(),
         watermark_text: [
@@ -999,7 +1125,38 @@ fn freeplay_snapshot(look: &MenuScriptLook) -> ScriptStateSnapshot {
             look.watermark_text(true).to_string(),
         ],
         window_title: look.window_title.clone(),
-        ..ScriptStateSnapshot::default()
+        ..stage.clone()
+    }
+}
+
+/// Hands the favorites and the keys of the controls to the menu and song script hosts
+/// (`is_favorite`, `control_key`) when they change or a host has none yet.
+pub(crate) fn sync_script_player_info(
+    save: Option<Res<GameSave>>,
+    controls: Option<Res<Controls>>,
+    mut shared: Local<Option<Arc<ScriptPlayerInfo>>>,
+    play_host: Option<ResMut<ScriptHost>>,
+    mut runtime: ResMut<MenuScriptRuntime>,
+) {
+    let changed = save.as_ref().is_some_and(|s| s.is_changed())
+        || controls.as_ref().is_some_and(|c| c.is_changed());
+    if changed || shared.is_none() {
+        *shared = Some(Arc::new(ScriptPlayerInfo {
+            favorites: save.map(|s| s.favorites().to_vec()).unwrap_or_default(),
+            control_keys: controls.map(|c| c.key_names()).unwrap_or_default(),
+        }));
+    }
+    let Some(info) = shared.as_ref() else {
+        return;
+    };
+    let stale = |host: &ScriptHost| host.player_info().is_none_or(|i| !Arc::ptr_eq(i, info));
+    if let Some(mut host) = play_host
+        && stale(&host)
+    {
+        host.set_player_info(Arc::clone(info));
+    }
+    if let Some(host) = runtime.host_mut().filter(|h| stale(h)) {
+        host.set_player_info(Arc::clone(info));
     }
 }
 
@@ -1048,8 +1205,30 @@ fn load_menu_host(mods: &ModRegistry, preferences: Option<&UserPreferences>) -> 
     host
 }
 
+/// Clears what menu scripts spawned when their screen closes, before the hooks of the next one.
+pub(crate) fn close_menu_script_screen(
+    mut commands: Commands,
+    app_scene: Res<AppScene>,
+    menu: Res<MainMenuState>,
+    mut runtime: ResMut<MenuScriptRuntime>,
+    mut look: ResMut<MenuScriptLook>,
+    mut shared: ResMut<MenuSharedState>,
+    props: Query<(Entity, Option<&StageCompositeProp>), With<DynamicScriptProp>>,
+    texts: Query<Entity, With<DynamicScriptText>>,
+    sounds: Query<Entity, With<TaggedScriptSound>>,
+) {
+    if runtime.last_state.is_none() || runtime.last_state == menu_state_name(&app_scene, &menu) {
+        return;
+    }
+    runtime.pending.clear();
+    look.input_held = false;
+    shared.fade_script_gain(1.0, 0.0);
+    clear_menu_stage(&mut commands, &props, &texts, &sounds);
+}
+
 #[allow(clippy::too_many_arguments)] // Bevy system: one parameter per resource it reads.
 pub(crate) fn tick_menu_scripts_system(
+    mut commands: Commands,
     time: Res<Time>,
     mods: Res<ModRegistry>,
     app_scene: Res<AppScene>,
@@ -1061,6 +1240,8 @@ pub(crate) fn tick_menu_scripts_system(
     freeplay_model: Option<Res<crate::ui::freeplay::FreeplayModel>>,
     mut discord_rpc: Option<ResMut<crate::core::discord_rpc::DiscordRpcState>>,
     results: Option<Res<crate::ui::results::ResultsScreen>>,
+    mut shared: ResMut<MenuSharedState>,
+    mut stage: MenuStage,
 ) {
     let Some(state) = menu_state_name(&app_scene, &menu) else {
         runtime.last_state = None;
@@ -1118,6 +1299,10 @@ pub(crate) fn tick_menu_scripts_system(
     let story_changed = story_key.is_some() && runtime.last_story != story_key;
     runtime.last_story = story_key;
 
+    let mut queued = std::mem::take(&mut runtime.pending);
+    runtime.stage = stage.snapshot();
+    let runtime = &mut *runtime;
+
     let mut fallback_store = ModStore::default();
     let store_ref: &mut ModStore = match store {
         Some(s) => s.into_inner(),
@@ -1133,9 +1318,10 @@ pub(crate) fn tick_menu_scripts_system(
         story_variation,
         story_changed,
         dt_s: f64::from(time.delta_secs().min(0.1)),
+        stage: &runtime.stage,
         results: results.as_deref().and_then(|r| r.summary()),
     };
-    let mut commands = run_menu_hooks(host, &mods, store_ref, &look, frame);
+    queued.append(&mut run_menu_hooks(host, &mods, store_ref, &look, frame));
     if freeplay_entered || freeplay_changed || freeplay_closed {
         let snapshot = ScriptStateSnapshot {
             menu_state: state.to_string(),
@@ -1145,7 +1331,7 @@ pub(crate) fn tick_menu_scripts_system(
             ],
             window_title: look.window_title.clone(),
             dt_s: f64::from(time.delta_secs().min(0.1)),
-            ..ScriptStateSnapshot::default()
+            ..runtime.stage.clone()
         };
         let mut ctx = host.make_context(snapshot, &mods, store_ref);
         if freeplay_closed && host.has_hook_listeners(&HookKind::FreeplayClose) {
@@ -1180,9 +1366,10 @@ pub(crate) fn tick_menu_scripts_system(
             host.dispatch(&HookKind::FreeplaySelect, &mut ev, &mut ctx);
         }
         let mut ctx = host.finalize_context(ctx, store_ref);
-        commands.append(&mut ctx.commands);
+        queued.append(&mut ctx.commands);
     }
-    for cmd in commands {
+    let mut stage_cmds = Vec::new();
+    for cmd in queued {
         if look.apply(&cmd) {
             continue;
         }
@@ -1191,20 +1378,24 @@ pub(crate) fn tick_menu_scripts_system(
         {
             continue;
         }
-        if let ScriptCommand::Log {
-            level,
-            mod_id,
-            message,
-        } = cmd
-        {
-            match level {
+        match cmd {
+            ScriptCommand::Log {
+                level,
+                mod_id,
+                message,
+            } => match level {
                 LogLevel::Info => info!("[mod:{mod_id}] {message}"),
                 LogLevel::Warn => warn!("[mod:{mod_id}] {message}"),
                 LogLevel::Error => error!("[mod:{mod_id}] {message}"),
+            },
+            ScriptCommand::FadeMenuMusic { volume, duration_s } => {
+                shared.fade_script_gain(volume, duration_s);
             }
+            cmd => stage_cmds.push(cmd),
         }
-        // Gameplay commands have no target on menu screens.
     }
+    // Song commands other than sprites, texts and sounds have no target on menu screens.
+    stage.apply(&mut commands, &mods, stage_cmds);
     // Only the main menu starts songs; a request from another screen does not wait for it.
     if app_scene.current != ActiveScene::MainMenu
         && let Some(launch) = look.take_requested_launch()
@@ -1226,11 +1417,25 @@ impl Plugin for MenuScriptsPlugin {
             .add_systems(
                 Update,
                 (
-                    sync_script_save_scores.before(super::main_menu::tick_main_menu_system),
-                    tick_menu_scripts_system
+                    (sync_script_save_scores, sync_script_player_info)
+                        .before(super::main_menu::tick_main_menu_system),
+                    (
+                        close_menu_script_screen,
+                        tick_menu_scripts_system,
+                        (draw_menu_props, draw_menu_texts).run_if(not(super::in_play_scene)),
+                    )
+                        .chain()
+                        .after(crate::animations::sprite::step_animations)
                         .after(super::main_menu::tick_main_menu_system)
                         .after(super::results::ResultsSystems),
                 ),
+            )
+            // The pieces of atlas sprites; the menus with atlases of their own run it too.
+            .add_systems(
+                PostUpdate,
+                crate::play::characters::spawn::apply_composite_affine_transforms
+                    .after(bevy::transform::TransformSystems::Propagate)
+                    .run_if(|scene: Res<AppScene>| scene.current == ActiveScene::Title),
             );
     }
 }

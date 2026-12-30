@@ -92,9 +92,6 @@ pub struct MainMenuItemVisual {
 #[derive(Component)]
 pub struct MainMenuSubOverlay;
 
-#[derive(Component)]
-pub struct MainMenuOverlayText;
-
 #[derive(Resource)]
 pub struct MainMenuState {
     pub active: bool,
@@ -109,6 +106,8 @@ pub struct MainMenuState {
     pub cam_current_y: f32,
     pub sub_screen: MainMenuSubScreen,
     pub weeks: Vec<StoryWeekEntry>,
+    /// [`super::menu_scripts::MenuScriptLook::generation`] that `weeks` was last sorted with.
+    pub weeks_look_generation: Option<u64>,
     pub week_idx: usize,
     /// Selected Story Mode difficulty id; kept across weeks that have it.
     pub story_difficulty: String,
@@ -123,7 +122,6 @@ pub struct MainMenuState {
     pub rebinding_key: Option<(usize, usize)>,
     /// A mod key preference waiting for a key in Options.
     pub rebinding_mod_key: Option<ModKeyRebind>,
-    pub overlay_dirty: bool,
     /// Seconds left of the confirm flash before `pending_confirm` launches.
     pub confirm_timer_s: f32,
     /// How long the running confirm flash lasts in all.
@@ -162,6 +160,7 @@ impl Default for MainMenuState {
             cam_current_y: 0.0,
             sub_screen: MainMenuSubScreen::Root,
             weeks: Vec::new(),
+            weeks_look_generation: None,
             week_idx: 0,
             story_difficulty: "normal".to_string(),
             selected_story_variation: "default".to_string(),
@@ -172,7 +171,6 @@ impl Default for MainMenuState {
             options_idx: 0,
             rebinding_key: None,
             rebinding_mod_key: None,
-            overlay_dirty: false,
             confirm_timer_s: 0.0,
             confirm_total_s: 0.0,
             confirm_fade_s: CONFIRM_FADE_S,
@@ -201,6 +199,47 @@ impl MainMenuState {
         } else {
             &self.selected_story_variation
         }
+    }
+
+    /// Sorts the weeks by the priorities of the menu scripts; levels with the same one keep the
+    /// base-game-then-mods order. The selected week stays selected, except the first one, which
+    /// is where the menu starts. Returns whether the order changed.
+    pub(crate) fn sort_weeks(&mut self, look: &super::menu_scripts::MenuScriptLook) -> bool {
+        self.weeks_look_generation = Some(look.generation);
+        let key = |week: &StoryWeekEntry| (look.story_level_priority(&week.id), week.load_order);
+        if self.weeks.is_sorted_by_key(key) {
+            return false;
+        }
+        let selected = self.selected_week_id();
+        self.weeks.sort_by_key(key);
+        self.select_week(selected);
+        true
+    }
+
+    /// Puts a freshly loaded list in, sorted, with the same week selected.
+    pub(crate) fn replace_weeks(
+        &mut self,
+        weeks: Vec<StoryWeekEntry>,
+        look: Option<&super::menu_scripts::MenuScriptLook>,
+    ) {
+        let selected = self.selected_week_id();
+        self.weeks = weeks;
+        if let Some(look) = look {
+            self.sort_weeks(look);
+        }
+        self.select_week(selected);
+    }
+
+    /// Id of the selected week; `None` for the first one, where the menu starts.
+    fn selected_week_id(&self) -> Option<String> {
+        let week = self.weeks.get(self.week_idx)?;
+        (self.week_idx > 0).then(|| week.id.clone())
+    }
+
+    fn select_week(&mut self, id: Option<String>) {
+        self.week_idx = id
+            .and_then(|id| self.weeks.iter().position(|week| week.id == id))
+            .unwrap_or(0);
     }
 
     /// Resets `selected_story_variation` to the selected week's first registered variation, or
@@ -383,7 +422,6 @@ pub struct MainMenuQueries<'w, 's> {
             With<MainMenuMagentaBg>,
             Without<MainMenuItemVisual>,
             Without<MainMenuSubOverlay>,
-            Without<MainMenuOverlayText>,
         ),
     >,
     bg_q: Query<'w, 's, (&'static MainMenuBg, &'static mut Transform), Without<MainMenuItemVisual>>,
@@ -393,18 +431,6 @@ pub struct MainMenuQueries<'w, 's> {
         &'static mut Visibility,
         (
             With<MainMenuSubOverlay>,
-            Without<MainMenuItemVisual>,
-            Without<MainMenuMagentaBg>,
-            Without<MainMenuOverlayText>,
-        ),
-    >,
-    sub_txt_q: Query<
-        'w,
-        's,
-        (&'static mut Text2d, &'static mut Visibility),
-        (
-            With<MainMenuOverlayText>,
-            Without<MainMenuSubOverlay>,
             Without<MainMenuItemVisual>,
             Without<MainMenuMagentaBg>,
         ),
@@ -442,7 +468,6 @@ pub(crate) fn fade_to_sub_screen(
         }
         None => {
             menu.sub_screen = target;
-            menu.overlay_dirty = true;
         }
     }
 }
@@ -485,14 +510,8 @@ pub fn tick_main_menu_system(
 
     if !menu.active {
         menu.active = true;
-        menu.weeks = load_story_weeks(&mods);
-        if let Some(look) = look {
-            // Stable: levels with the same priority keep the base-game-then-mods order.
-            menu.weeks
-                .sort_by_key(|week| look.story_level_priority(&week.id));
-        }
+        menu.replace_weeks(load_story_weeks(&mods), look);
         menu.songs = load_freeplay_songs(&mods, &menu.weeks);
-        menu.week_idx = menu.week_idx.min(menu.weeks.len().saturating_sub(1));
         menu.settle_story_difficulty();
         menu.reset_story_variation(look);
         let previous_diff = menu.freeplay_diffs.get(menu.freeplay_diff_idx).cloned();
@@ -511,7 +530,6 @@ pub fn tick_main_menu_system(
             MenuReturnScreen::FreeplaySelect => MainMenuSubScreen::FreeplaySelect,
         };
         app_scene.return_screen = MenuReturnScreen::Root;
-        menu.overlay_dirty = true;
         spawn_main_menu_root(
             &mut commands,
             &mods,
@@ -521,6 +539,18 @@ pub fn tick_main_menu_system(
             &mut shared,
         );
         return;
+    }
+
+    // Menu scripts set their order after the menu has opened.
+    if menu.sub_screen == MainMenuSubScreen::Root
+        && let Some(look) = look
+        && menu.weeks_look_generation != Some(look.generation)
+        && menu.sort_weeks(look)
+    {
+        menu.songs = load_freeplay_songs(&mods, &menu.weeks);
+        menu.clamp_freeplay_selection();
+        menu.settle_story_difficulty();
+        menu.reset_story_variation(Some(look));
     }
 
     // Smoothly track cam_follow_y
@@ -580,7 +610,6 @@ pub fn tick_main_menu_system(
         if scripts.fade.as_deref().is_none_or(|f| f.is_covered()) {
             menu.pending_sub_screen = None;
             menu.sub_screen = target;
-            menu.overlay_dirty = true;
         }
         return;
     }
@@ -626,12 +655,11 @@ pub fn tick_main_menu_system(
                 4 => menu.sub_screen = MainMenuSubScreen::Credits,
                 _ => {}
             }
-            menu.overlay_dirty = true;
         }
         return;
     }
 
-    // Sync subscreen overlay visibility & text
+    // Sync subscreen overlay visibility
     let show_overlay = uses_shared_overlay(menu.sub_screen);
     for mut vis in &mut queries.sub_bg_q {
         *vis = if show_overlay {
@@ -639,18 +667,6 @@ pub fn tick_main_menu_system(
         } else {
             Visibility::Hidden
         };
-    }
-    if menu.overlay_dirty {
-        menu.overlay_dirty = false;
-        let body = format_subscreen_text(&menu);
-        for (mut t2d, mut vis) in &mut queries.sub_txt_q {
-            **t2d = body.clone();
-            *vis = if show_overlay {
-                Visibility::Visible
-            } else {
-                Visibility::Hidden
-            };
-        }
     }
 
     // A confirmed week/song flashes first (Genesis Engine timing), then launches.
@@ -665,8 +681,15 @@ pub fn tick_main_menu_system(
         }
         return;
     }
-    // Fading out to a song, or the screen is still loading: nothing else can be chosen.
-    if shared.pending_scene.is_some() || scripts.fade.as_deref().is_some_and(|f| f.blocks_input()) {
+    // Fading out to a song, or the screen is still loading: nothing else can be chosen. Nor
+    // while a script holds the menu, unless it asked for a song itself.
+    if shared.pending_scene.is_some()
+        || scripts.fade.as_deref().is_some_and(|f| f.blocks_input())
+        || scripts
+            .look
+            .as_deref()
+            .is_some_and(|l| l.is_input_held() && !l.has_requested_launch())
+    {
         input.wheel.clear();
         input.wheel_acc.reset();
         return;
@@ -765,29 +788,25 @@ pub fn tick_main_menu_system(
         }
         MainMenuSubScreen::StorySelect => {
             let count = menu.weeks.len().max(1);
-            let cycle_var_hit =
-                keys.just_pressed(KeyCode::KeyQ) || keys.just_pressed(KeyCode::KeyE);
+            let cycle_var_hit = controls.just_pressed(keys, Action::FreeplayLeft)
+                || controls.just_pressed(keys, Action::FreeplayRight);
             if up_hit {
                 menu.week_idx = (menu.week_idx + count - 1) % count;
                 menu.settle_story_difficulty();
                 menu.reset_story_variation(look);
-                menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, SCROLL_SFX_PATH, 0.7);
             } else if down_hit {
                 menu.week_idx = (menu.week_idx + 1) % count;
                 menu.settle_story_difficulty();
                 menu.reset_story_variation(look);
-                menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, SCROLL_SFX_PATH, 0.7);
             } else if left_hit || right_hit {
                 // Only the week's own difficulties cycle; with one there is nothing to change.
                 if menu.step_story_difficulty(if left_hit { -1 } else { 1 }) {
-                    menu.overlay_dirty = true;
                     play_menu_sfx(&mut commands, &mods, &asset_server, SCROLL_SFX_PATH, 0.7);
                 }
             } else if cycle_var_hit {
                 if menu.cycle_story_variation(look) {
-                    menu.overlay_dirty = true;
                     play_menu_sfx(&mut commands, &mods, &asset_server, SCROLL_SFX_PATH, 0.7);
                 }
             } else if accept_hit {
@@ -935,7 +954,6 @@ pub fn tick_main_menu_system(
                 chosen = (accept_hit && !visible.is_empty()).then_some(menu.song_idx);
             }
             if moved {
-                menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, SCROLL_SFX_PATH, 0.7);
             } else if left_hit || right_hit {
                 let n = menu.freeplay_diffs.len().max(1);
@@ -948,7 +966,6 @@ pub fn tick_main_menu_system(
                 if !vslice {
                     menu.clamp_freeplay_selection();
                 }
-                menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, SCROLL_SFX_PATH, 0.7);
             } else if accept_hit {
                 match chosen.filter(|&i| {
@@ -967,7 +984,31 @@ pub fn tick_main_menu_system(
                         vslice,
                     ),
                     // Locked, or Random with nothing to pick from.
-                    _ => play_menu_sfx(&mut commands, &mods, &asset_server, CANCEL_SFX_PATH, 0.7),
+                    _ => {
+                        if let (Some(model), Some(entry)) = (
+                            scripts.freeplay_model.as_deref_mut(),
+                            chosen.and_then(|i| menu.songs.get(i)),
+                        ) {
+                            model.locked_accept = Some(entry.id.clone());
+                        }
+                        let answered = chosen.is_some_and(|song_idx| {
+                            freeplay_confirm::notify_locked_song(
+                                &mods,
+                                &menu,
+                                &mut scripts,
+                                song_idx,
+                            )
+                        });
+                        if !answered {
+                            play_menu_sfx(
+                                &mut commands,
+                                &mods,
+                                &asset_server,
+                                CANCEL_SFX_PATH,
+                                0.7,
+                            );
+                        }
+                    }
                 }
             }
             if back_hit {
@@ -976,7 +1017,6 @@ pub fn tick_main_menu_system(
                     menu.freeplay_back_requested = true;
                 } else {
                     menu.sub_screen = MainMenuSubScreen::Root;
-                    menu.overlay_dirty = true;
                 }
                 play_menu_sfx(&mut commands, &mods, &asset_server, CANCEL_SFX_PATH, 0.7);
             }
@@ -985,7 +1025,6 @@ pub fn tick_main_menu_system(
             if let Some((lane, slot)) = menu.rebinding_key {
                 if keys.just_pressed(KeyCode::Escape) {
                     menu.rebinding_key = None;
-                    menu.overlay_dirty = true;
                     play_menu_sfx(&mut commands, &mods, &asset_server, CANCEL_SFX_PATH, 0.7);
                 } else if let Some(&pressed) = keys.get_just_pressed().find(|k| {
                     crate::input::parse_keycode(&crate::input::keycode_pref_name(**k)).is_some()
@@ -994,7 +1033,6 @@ pub fn tick_main_menu_system(
                         p.set_note_keybind(lane, slot, Some(pressed));
                     }
                     menu.rebinding_key = None;
-                    menu.overlay_dirty = true;
                     play_menu_sfx(&mut commands, &mods, &asset_server, CONFIRM_SFX_PATH, 0.7);
                 }
                 return;
@@ -1002,7 +1040,6 @@ pub fn tick_main_menu_system(
             if let Some(rebind) = menu.rebinding_mod_key.clone() {
                 if keys.just_pressed(KeyCode::Escape) {
                     menu.rebinding_mod_key = None;
-                    menu.overlay_dirty = true;
                     play_menu_sfx(&mut commands, &mods, &asset_server, CANCEL_SFX_PATH, 0.7);
                 } else if let Some(&pressed) = keys.get_just_pressed().find(|k| {
                     crate::input::parse_keycode(&crate::input::keycode_pref_name(**k)).is_some()
@@ -1011,7 +1048,6 @@ pub fn tick_main_menu_system(
                         p.set_mod_pref_key(&rebind.mod_id, &rebind.key, rebind.slot, Some(pressed));
                     }
                     menu.rebinding_mod_key = None;
-                    menu.overlay_dirty = true;
                     play_menu_sfx(&mut commands, &mods, &asset_server, CONFIRM_SFX_PATH, 0.7);
                 }
                 return;
@@ -1039,7 +1075,6 @@ pub fn tick_main_menu_system(
             if prev_tab || next_tab {
                 let dir = if prev_tab { -1 } else { 1 };
                 menu.options_idx = options_category_jump(&items, menu.options_idx, dir);
-                menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, SCROLL_SFX_PATH, 0.7);
                 return;
             }
@@ -1060,11 +1095,9 @@ pub fn tick_main_menu_system(
             };
             if up_hit {
                 menu.options_idx = (menu.options_idx + total_options - 1) % total_options;
-                menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, SCROLL_SFX_PATH, 0.7);
             } else if down_hit {
                 menu.options_idx = (menu.options_idx + 1) % total_options;
-                menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, SCROLL_SFX_PATH, 0.7);
             } else if let Some(lane) = keybind_lane
                 && !swallowed_bksp
@@ -1073,14 +1106,12 @@ pub fn tick_main_menu_system(
                 if let Some(p) = preferences.as_deref() {
                     p.set_note_keybind(lane, 1, None);
                 }
-                menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, CANCEL_SFX_PATH, 0.5);
             } else if let Some(lane) = keybind_lane
                 && (accept_hit || right_hit)
             {
                 let slot = usize::from(right_hit && !accept_hit);
                 menu.rebinding_key = Some((lane, slot));
-                menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, SCROLL_SFX_PATH, 0.7);
             } else if let Some((mod_id, key)) = &mod_key
                 && !swallowed_bksp
@@ -1089,18 +1120,15 @@ pub fn tick_main_menu_system(
                 if let Some(p) = preferences.as_deref() {
                     p.set_mod_pref_key(mod_id, key, 1, None);
                 }
-                menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, CANCEL_SFX_PATH, 0.5);
             } else if let Some((mod_id, key)) = mod_key
                 && (accept_hit || right_hit)
             {
                 let slot = usize::from(right_hit && !accept_hit);
                 menu.rebinding_mod_key = Some(ModKeyRebind { mod_id, key, slot });
-                menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, SCROLL_SFX_PATH, 0.7);
             } else if accept_hit && action == Some(OptionsAction::ControllerSetup) {
                 menu.sub_screen = MainMenuSubScreen::ControllerSetup;
-                menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, CONFIRM_SFX_PATH, 0.7);
             } else if accept_hit && action == Some(OptionsAction::ModMenu) {
                 fade_to_sub_screen(
@@ -1114,13 +1142,11 @@ pub fn tick_main_menu_system(
                 if let Some(action) = &action {
                     apply_option_action(action, dir, &mut app_scene, preferences.as_deref());
                 }
-                menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, CONFIRM_SFX_PATH, 0.5);
             } else if back_hit {
                 menu.rebinding_key = None;
                 menu.rebinding_mod_key = None;
                 menu.sub_screen = MainMenuSubScreen::Root;
-                menu.overlay_dirty = true;
                 play_menu_sfx(&mut commands, &mods, &asset_server, CANCEL_SFX_PATH, 0.7);
             }
         }
@@ -1130,13 +1156,8 @@ pub fn tick_main_menu_system(
         MainMenuSubScreen::CharacterSelect => {}
         // Also reads its own (`ui::mod_menu`).
         MainMenuSubScreen::Mods => {}
-        MainMenuSubScreen::Credits => {
-            if back_hit || accept_hit {
-                menu.sub_screen = MainMenuSubScreen::Root;
-                menu.overlay_dirty = true;
-                play_menu_sfx(&mut commands, &mods, &asset_server, CANCEL_SFX_PATH, 0.7);
-            }
-        }
+        // Also reads its own (`ui::credits`).
+        MainMenuSubScreen::Credits => {}
     }
 }
 
@@ -1159,6 +1180,7 @@ impl Plugin for MainMenuPlugin {
                 super::char_select::CharSelectPlugin,
                 super::story_menu::StoryMenuPlugin,
                 super::options_menu::OptionsMenuPlugin,
+                super::credits::CreditsPlugin,
             ));
     }
 }

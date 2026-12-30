@@ -1,6 +1,4 @@
 use std::collections::HashMap;
-use std::fs;
-use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -19,18 +17,16 @@ struct RawEventEntry {
     v: Value,
 }
 
-pub fn load_song_events(events_path: &Path, difficulty: &str) -> Vec<SongEventData> {
-    let Ok(raw) = fs::read_to_string(events_path) else {
-        return Vec::new();
-    };
+/// Events of `difficulty` in the text of an `events.json`; none when it cannot be read.
+pub fn parse_song_events(raw: &str, difficulty: &str) -> Vec<SongEventData> {
     let entries: Vec<RawEventEntry> =
-        if let Ok(by_diff) = serde_json::from_str::<HashMap<String, Vec<RawEventEntry>>>(&raw) {
+        if let Ok(by_diff) = serde_json::from_str::<HashMap<String, Vec<RawEventEntry>>>(raw) {
             by_diff
                 .into_iter()
                 .find(|(k, _)| k.eq_ignore_ascii_case(difficulty))
                 .map(|(_, v)| v)
                 .unwrap_or_default()
-        } else if let Ok(flat) = serde_json::from_str::<Vec<RawEventEntry>>(&raw) {
+        } else if let Ok(flat) = serde_json::from_str::<Vec<RawEventEntry>>(raw) {
             flat
         } else {
             return Vec::new();
@@ -287,6 +283,20 @@ impl PlayState {
                     anim,
                     force,
                 });
+            }
+            "SetTargetBopSpeed" => {
+                let target = get_string(&event.raw_value, "target")
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or_else(|| "boyfriend".to_string());
+                let beats = get_float(&event.raw_value, "rate")
+                    .filter(|rate| rate.is_finite())
+                    .unwrap_or(1.0)
+                    .max(0.0);
+                self.pending_event_commands
+                    .push(ScriptCommand::SetCharacterDanceEvery {
+                        target,
+                        beats: beats as f32,
+                    });
             }
             "SetHealthIcon" => {
                 let side = match event.raw_value.get("char") {

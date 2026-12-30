@@ -1,5 +1,4 @@
 use std::f32::consts::FRAC_PI_2;
-use std::fs;
 
 use bevy::prelude::*;
 
@@ -7,7 +6,7 @@ use crate::animations::{AnimationController, SparrowAtlas};
 use crate::core::render::texture_quality::ensure_nearest_sampler;
 use crate::mods::ModRegistry;
 use crate::play::characters::asset_cache::load_gpu_only_texture;
-use crate::play::characters::loader::CharactersResource;
+use crate::play::characters::loader::{CharactersResource, read_character_json};
 use crate::play::characters::schema::{CharacterData, CharacterRole, HealthIconData};
 use crate::utils::constants::{
     DEFAULT_HEALTH_ICON, HEALTH_ICON_ANGLE_HALF_LIFE, HEALTH_ICON_BOP_SCALE,
@@ -407,10 +406,8 @@ fn load_char_icon_meta(
     mods: &ModRegistry,
     char_id: &str,
 ) -> Option<(bool, Option<HealthIconData>)> {
-    let rel = format!("gameplay/characters/{char_id}/{char_id}.json");
-    let path = mods.resolve_file(&rel)?;
-    let raw = fs::read_to_string(&path).ok()?;
-    let data = serde_json::from_str::<CharacterData>(&raw).ok()?;
+    let raw = read_character_json(mods, char_id).ok()?.text;
+    let data = serde_json::from_str::<CharacterData>(raw.trim_start_matches('\u{feff}')).ok()?;
     Some((data.is_pixel, data.health_icon))
 }
 
