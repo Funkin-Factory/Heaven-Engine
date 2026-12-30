@@ -327,28 +327,74 @@ fn kinds_diff(base: &EntityKinds, now: &EntityKinds) -> String {
     }
 }
 
-/// Runs frames until no one-shot sound is alive and the counts stay unchanged for `STABLE` of
-/// wall time, then returns them. Texture loads and asset drops finish on background threads, and
-/// a one-shot sound (`PlaybackMode::Despawn` / `Remove`, e.g. a menu confirm) keeps its entity and
-/// audio source until it ends in real time: on a slow CI runner either can still be in flight
-/// after a fixed number of frames, so counts read then report a leak that is not one. A real
-/// leak still differs once everything settled.
+/// Runs frames until nothing is in flight and the counts stay unchanged for `STABLE` of wall time
+/// and `STABLE_FRAMES` frames, then returns them. In flight are the textures of what is on screen,
+/// the black wipe of Story Mode (it waits for its own textures) and one-shot sounds
+/// (`PlaybackMode::Despawn` / `Remove`, e.g. a menu confirm), which keep their entity and audio
+/// source until they end in real time. On a slow CI runner any of them can take longer than
+/// `STABLE` without changing the counts, so counts read then differ without a leak. A real leak
+/// still differs once everything settled.
 fn settled_counts(app: &mut App) -> AssetCounts {
     const STABLE: std::time::Duration = std::time::Duration::from_millis(300);
-    const LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+    const STABLE_FRAMES: u32 = 30;
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
     let start = std::time::Instant::now();
     let mut last = AssetCounts::read(app);
     let mut since = std::time::Instant::now();
-    while (since.elapsed() < STABLE || one_shot_sounds(app) > 0) && start.elapsed() < LIMIT {
+    let mut frames = 0;
+    let mut busy = None;
+    while since.elapsed() < STABLE || frames < STABLE_FRAMES {
+        assert!(
+            start.elapsed() < LIMIT,
+            "not settled after {LIMIT:?}, in flight: {busy:?}, {last:?}"
+        );
         app.update();
         std::thread::sleep(std::time::Duration::from_millis(2));
+        frames += 1;
         let now = AssetCounts::read(app);
-        if now != last {
+        busy = in_flight(app);
+        if now != last || busy.is_some() {
             last = now;
             since = std::time::Instant::now();
+            frames = 0;
         }
     }
     last
+}
+
+/// What has not finished yet, for the message of a test that never settles.
+fn in_flight(app: &mut App) -> Option<String> {
+    use bevy::asset::LoadState;
+    let fade = app
+        .world()
+        .get_resource::<crate::ui::screen_fade::ScreenFade>();
+    if let Some(fade) = fade.filter(|fade| fade.pose().is_some()) {
+        return Some(format!("{fade:?}"));
+    }
+    let sounds = one_shot_sounds(app);
+    if sounds > 0 {
+        return Some(format!("{sounds} one-shot sounds"));
+    }
+    // Textures that an entity shows, except those with a path: Bevy's own image loader reads them
+    // (pixel art) and never finishes here, as only the renderer registers it.
+    let world = app.world_mut();
+    let mut images: Vec<AssetId<Image>> = Vec::new();
+    images.extend(world.query::<&Sprite>().iter(world).map(|s| s.image.id()));
+    images.extend(
+        world
+            .query::<&ImageNode>()
+            .iter(world)
+            .map(|n| n.image.id()),
+    );
+    let server = world.resource::<AssetServer>();
+    images
+        .into_iter()
+        .filter(|id| server.get_path(*id).is_none())
+        .find_map(|id| {
+            let state = server.get_load_state(id)?;
+            matches!(state, LoadState::NotLoaded | LoadState::Loading)
+                .then(|| format!("texture {id:?} {state:?}"))
+        })
 }
 
 /// Sounds that end by despawning their entity or stripping its audio components.
