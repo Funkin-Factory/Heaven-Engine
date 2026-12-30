@@ -13,13 +13,15 @@ use bevy::render::{
     },
     render_resource::{
         BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer, BufferId,
-        CachedRenderPipelineId, ColorTargetState, ColorWrites, FragmentState, Operations,
-        PipelineCache, RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor,
-        Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages, ShaderType, TextureFormat,
-        TextureSampleType, TextureView,
+        CachedRenderPipelineId, ColorTargetState, ColorWrites, Extent3d, FragmentState, LoadOp,
+        Operations, Origin3d, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor,
+        RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages,
+        ShaderType, StoreOp, TexelCopyTextureInfo, TextureAspect, TextureDescriptor,
+        TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
         binding_types::{sampler, texture_2d, uniform_buffer},
     },
     renderer::{RenderContext, RenderDevice, ViewQuery},
+    texture::{CachedTexture, TextureCache},
     view::{
         ExtractedView, PostProcessBindGroupCache, PostProcessBindGroupCacheBuilder, ViewTarget,
     },
@@ -119,6 +121,16 @@ struct CustomCameraPostBindGroups {
     cache: PostProcessBindGroupCache,
 }
 
+/// Copy of the part of the screen a camera draws to, when it does not cover the whole window
+/// (black bars around the game, sub-cameras). The shader reads it instead of the screen texture,
+/// so its coordinates and `textureDimensions` are those of the camera, as for a Flixel filter.
+#[derive(Component)]
+struct CustomCameraPostCrop {
+    texture: CachedTexture,
+    origin: UVec2,
+    size: UVec2,
+}
+
 pub struct CustomCameraPostPlugin;
 
 impl Plugin for CustomCameraPostPlugin {
@@ -140,6 +152,7 @@ impl Plugin for CustomCameraPostPlugin {
                 Render,
                 (
                     prepare_custom_camera_post_pipelines.in_set(RenderSystems::Prepare),
+                    prepare_custom_camera_post_crops.in_set(RenderSystems::PrepareResources),
                     prepare_custom_camera_post_bind_groups.in_set(RenderSystems::PrepareBindGroups),
                 ),
             )
@@ -253,6 +266,55 @@ fn prepare_custom_camera_post_pipelines(
     }
 }
 
+fn prepare_custom_camera_post_crops(
+    mut commands: Commands,
+    mut texture_cache: ResMut<TextureCache>,
+    render_device: Res<RenderDevice>,
+    views: Query<(
+        Entity,
+        &ExtractedView,
+        &ExtractedCamera,
+        Has<CustomCameraPostShader>,
+        Has<CustomCameraPostCrop>,
+    )>,
+) {
+    for (entity, view, camera, has_shader, has_crop) in &views {
+        let part = camera
+            .viewport
+            .as_ref()
+            .filter(|v| has_shader && Some(v.physical_size) != camera.physical_target_size);
+        let Some(viewport) = part else {
+            if has_crop {
+                commands.entity(entity).remove::<CustomCameraPostCrop>();
+            }
+            continue;
+        };
+        let size = viewport.physical_size;
+        let texture = texture_cache.get(
+            &render_device,
+            TextureDescriptor {
+                label: Some("custom_camera_post_crop"),
+                size: Extent3d {
+                    width: size.x,
+                    height: size.y,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: view.target_format,
+                usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+        );
+        commands.entity(entity).insert(CustomCameraPostCrop {
+            texture,
+            origin: viewport.physical_position,
+            size,
+        });
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // One Bevy render system reading its inputs; no shared state to group.
 fn prepare_custom_camera_post_bind_groups(
     mut commands: Commands,
@@ -320,27 +382,74 @@ fn custom_camera_post_system(
         &DynamicUniformIndex<CustomCameraPostUniform>,
         &CustomCameraPostBindGroups,
         &CustomCameraPostPipelineId,
+        Option<&CustomCameraPostCrop>,
     )>,
     pipeline_cache: Res<PipelineCache>,
+    post_pipeline: Res<CustomCameraPostPipeline>,
+    uniforms: Res<ComponentUniforms<CustomCameraPostUniform>>,
     mut ctx: RenderContext,
 ) {
-    let (view_target, settings_index, bind_groups, pipeline_id) = view.into_inner();
+    let (view_target, settings_index, bind_groups, pipeline_id, crop) = view.into_inner();
     let Some(pipeline) = pipeline_cache.get_render_pipeline(pipeline_id.0) else {
         return;
     };
 
-    let post_process = view_target.post_process_write();
-    let bind_group = bind_groups
-        .cache
-        .get_current_bind_group(post_process.source);
+    // A cropped camera is filtered in place, which keeps what surrounds it.
+    let crop_bind_group;
+    let (bind_group, destination, load) = if let Some(crop) = crop {
+        let Some(settings_binding) = uniforms.uniforms().binding() else {
+            return;
+        };
+        ctx.command_encoder().copy_texture_to_texture(
+            TexelCopyTextureInfo {
+                texture: view_target.main_texture(),
+                mip_level: 0,
+                origin: Origin3d {
+                    x: crop.origin.x,
+                    y: crop.origin.y,
+                    z: 0,
+                },
+                aspect: TextureAspect::All,
+            },
+            crop.texture.texture.as_image_copy(),
+            crop.texture.texture.size(),
+        );
+        crop_bind_group = ctx.render_device().create_bind_group(
+            "custom_camera_post_crop_bind_group",
+            &pipeline_cache.get_bind_group_layout(&post_pipeline.layout),
+            &BindGroupEntries::sequential((
+                &crop.texture.default_view,
+                &post_pipeline.screen_sampler,
+                settings_binding,
+            )),
+        );
+        (
+            &crop_bind_group,
+            view_target.main_texture_view(),
+            LoadOp::Load,
+        )
+    } else {
+        let post_process = view_target.post_process_write();
+        let bind_group = bind_groups
+            .cache
+            .get_current_bind_group(post_process.source);
+        (
+            bind_group,
+            post_process.destination,
+            LoadOp::Clear(default()),
+        )
+    };
 
     let pass_descriptor = RenderPassDescriptor {
         label: Some("custom_camera_post_pass"),
         color_attachments: &[Some(RenderPassColorAttachment {
-            view: post_process.destination,
+            view: destination,
             depth_slice: None,
             resolve_target: None,
-            ops: Operations::default(),
+            ops: Operations {
+                load,
+                store: StoreOp::Store,
+            },
         })],
         depth_stencil_attachment: None,
         timestamp_writes: None,
@@ -352,6 +461,10 @@ fn custom_camera_post_system(
     let diagnostics = diagnostics.as_deref();
     let mut render_pass = ctx.command_encoder().begin_render_pass(&pass_descriptor);
     let pass_span = diagnostics.pass_span(&mut render_pass, "custom_camera_post_pass");
+    if let Some(crop) = crop {
+        let (origin, size) = (crop.origin.as_vec2(), crop.size.as_vec2());
+        render_pass.set_viewport(origin.x, origin.y, size.x, size.y, 0.0, 1.0);
+    }
     render_pass.set_pipeline(pipeline);
     render_pass.set_bind_group(0, bind_group, &[settings_index.index()]);
     render_pass.draw(0..3, 0..1);

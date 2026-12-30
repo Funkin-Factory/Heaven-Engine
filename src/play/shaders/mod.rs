@@ -181,7 +181,10 @@ impl Plugin for FunkinShadersPlugin {
             PostUpdate,
             (
                 stage_blend_mask::follow_stage_camera_with_masks
+                    .after(heaven_app::FitGameArea)
+                    .before(bevy::camera::CameraUpdateSystems)
                     .before(bevy::transform::TransformSystems::Propagate),
+                systems::follow_game_area.after(heaven_app::FitGameArea),
                 systems::sync_reduced_texture_size.before(bevy::asset::AssetEventSystems),
             ),
         );

@@ -4,6 +4,7 @@
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::text::{LineBreak, TextLayout};
+use heaven_app::{SelfPlacedCamera, overlay_rem};
 
 use crate::core::missing_assets::{MissingAssets, format_missing_banner, format_missing_log};
 use crate::mods::ModRegistry;
@@ -101,6 +102,7 @@ pub(crate) fn spawn_script_error_overlay(
             },
             Msaa::Off,
             RenderLayers::layer(SCRIPT_ERROR_LAYER),
+            SelfPlacedCamera,
             ScriptErrorCamera,
         ))
         .id();
@@ -128,12 +130,12 @@ pub(crate) fn corner_panel(camera: Entity, color: Color) -> impl Bundle {
     (
         Node {
             position_type: PositionType::Absolute,
-            left: Val::Px(SCRIPT_ERROR_CORNER_PX),
-            top: Val::Px(SCRIPT_ERROR_CORNER_PX),
-            width: Val::Px(640.0),
+            left: Val::Rem(overlay_rem(SCRIPT_ERROR_CORNER_PX)),
+            top: Val::Rem(overlay_rem(SCRIPT_ERROR_CORNER_PX)),
+            width: Val::Rem(overlay_rem(640.0)),
             max_width: Val::Percent(92.0),
             max_height: Val::Percent(70.0),
-            padding: UiRect::all(Val::Px(8.0)),
+            padding: UiRect::all(Val::Rem(overlay_rem(8.0))),
             border: UiRect::all(Val::Px(1.0)),
             overflow: Overflow::scroll_y(),
             display: Display::None,
@@ -159,7 +161,7 @@ pub(crate) fn corner_panel_text(
         Text::new(""),
         TextFont {
             font: font.into(),
-            font_size: FontSize::Px(SCRIPT_ERROR_FONT_SIZE),
+            font_size: FontSize::Rem(overlay_rem(SCRIPT_ERROR_FONT_SIZE)),
             ..default()
         },
         TextColor(color),
@@ -170,7 +172,7 @@ pub(crate) fn corner_panel_text(
     )
 }
 
-/// Top of the error panel in logical pixels: below the performance overlay when it is shown
+/// Top of the error panel in overlay pixels (`heaven_app::overlay_rem`): below the performance overlay when it is shown
 /// (`overlay_bottom_px` > 0), else in the corner.
 pub(crate) fn script_error_panel_top(overlay_bottom_px: f32) -> f32 {
     if overlay_bottom_px > 0.0 {
@@ -180,9 +182,9 @@ pub(crate) fn script_error_panel_top(overlay_bottom_px: f32) -> f32 {
     }
 }
 
-/// Distance from the window corner when nothing is above the panel, in logical pixels.
+/// Distance from the window corner when nothing is above the panel, in overlay pixels.
 const SCRIPT_ERROR_CORNER_PX: f32 = 16.0;
-/// Gap between the performance overlay and the panel, in logical pixels.
+/// Gap between the performance overlay and the panel, in overlay pixels.
 const SCRIPT_ERROR_OVERLAY_GAP_PX: f32 = 8.0;
 
 /// Runs in every scene, in `PreUpdate` right after input: the keys it uses (Backspace, Shift+S)
@@ -240,9 +242,9 @@ pub(crate) fn update_script_error_overlay(
     let assets_open = step_missing_assets_view(&mut overlay, missing_latest, dismiss);
 
     let open = overlay.view.panel_open() || assets_open;
-    let top = Val::Px(script_error_panel_top(
+    let top = Val::Rem(overlay_rem(script_error_panel_top(
         overlay_bottom.map_or(0.0, |bottom| bottom.0),
-    ));
+    )));
     for mut node in &mut panels {
         let display = if open { Display::Flex } else { Display::None };
         if node.display != display || node.top != top {

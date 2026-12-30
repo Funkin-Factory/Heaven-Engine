@@ -7,6 +7,8 @@ struct RainCameraEffect {
     screen_and_scale: vec4<f32>,
     // (u_time, rain_r, rain_g, rain_b)
     time_and_color: vec4<f32>,
+    // The game's part of the screen texture: (left, top, width, height)
+    area: vec4<f32>,
 };
 
 @group(0) @binding(0) var screen_texture: texture_2d<f32>;
@@ -48,6 +50,12 @@ fn rain_dist(p_in: vec2<f32>, scale: f32, intensity: f32, u_time: f32) -> f32 {
 
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let game_uv = (in.uv - rain.area.xy) / rain.area.zw;
+    if any(game_uv < vec2<f32>(0.0)) || any(game_uv > vec2<f32>(1.0)) {
+        // The black bars around the game.
+        return textureSampleLevel(screen_texture, texture_sampler, in.uv, 0.0);
+    }
+
     let u_scale = max(rain.screen_and_scale.z, 0.01);
     let u_intensity = rain.screen_and_scale.w;
     let u_time = rain.time_and_color.x;
@@ -55,7 +63,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     let origin = rain.bounds.xy;
     let span = max(rain.bounds.zw - rain.bounds.xy, vec2<f32>(1.0));
-    var wpos = in.uv * span + origin;
+    var wpos = game_uv * span + origin;
 
     var add = vec3<f32>(0.0);
     var rain_sum = 0.0;
@@ -75,7 +83,8 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
 
     let sample_uv = clamp((wpos - origin) / span, vec2<f32>(0.001), vec2<f32>(0.999));
-    let sampled = textureSampleLevel(screen_texture, texture_sampler, sample_uv, 0.0);
+    let window_uv = rain.area.xy + sample_uv * rain.area.zw;
+    let sampled = textureSampleLevel(screen_texture, texture_sampler, window_uv, 0.0);
     // The cameras composite in sRGB, so the screen texture holds sRGB values.
     var srgb_rgb = sampled.rgb;
     srgb_rgb += add;

@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use bevy::text::LineBreak;
 use bevy::ui::{ComputedNode, UiGlobalTransform};
 use bevy::window::PrimaryWindow;
+use heaven_app::{GameArea, overlay_rem};
 
 use super::script_errors::{
     SCRIPT_ERROR_FONT_PATH, SCRIPT_ERROR_FONT_SIZE, ScriptErrorCamera, ScriptErrorPanel,
@@ -327,7 +328,7 @@ fn spawn_fps_warning(
             Text::new(text),
             TextFont {
                 font: font.clone().into(),
-                font_size: FontSize::Px(SCRIPT_ERROR_FONT_SIZE),
+                font_size: FontSize::Rem(overlay_rem(SCRIPT_ERROR_FONT_SIZE)),
                 ..default()
             },
             TextColor(color),
@@ -338,9 +339,9 @@ fn spawn_fps_warning(
     let key = || {
         (
             Node {
-                padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
+                padding: UiRect::axes(Val::Rem(overlay_rem(5.0)), Val::Rem(overlay_rem(1.0))),
                 border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::all(Val::Px(3.0)),
+                border_radius: BorderRadius::all(Val::Rem(overlay_rem(3.0))),
                 ..default()
             },
             BorderColor::all(color),
@@ -358,7 +359,7 @@ fn spawn_fps_warning(
                 .spawn(Node {
                     width: Val::Percent(100.0),
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(8.0),
+                    row_gap: Val::Rem(overlay_rem(8.0)),
                     ..default()
                 })
                 .with_children(|column| {
@@ -372,10 +373,13 @@ fn spawn_fps_warning(
                             Node {
                                 align_self: AlignSelf::FlexEnd,
                                 align_items: AlignItems::Center,
-                                column_gap: Val::Px(6.0),
-                                padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+                                column_gap: Val::Rem(overlay_rem(6.0)),
+                                padding: UiRect::axes(
+                                    Val::Rem(overlay_rem(12.0)),
+                                    Val::Rem(overlay_rem(6.0)),
+                                ),
                                 border: UiRect::all(Val::Px(1.0)),
-                                border_radius: BorderRadius::all(Val::Px(4.0)),
+                                border_radius: BorderRadius::all(Val::Rem(overlay_rem(4.0))),
                                 ..default()
                             },
                             BackgroundColor(color),
@@ -493,6 +497,7 @@ fn watch_frame_rate(
 
 fn draw_notice(
     time: Res<Time<Real>>,
+    area: Res<GameArea>,
     overlay_bottom: Option<Res<heaven_app::DebugDisplayBottom>>,
     mut notice: ResMut<FpsNotice>,
     errors: Query<(&Node, &ComputedNode), (With<ScriptErrorPanel>, Without<FpsWarningPanel>)>,
@@ -534,13 +539,13 @@ fn draw_notice(
         .find(|(node, _)| node.display != Display::None)
         .map(|(node, computed)| {
             let top = match node.top {
-                Val::Px(top) => top,
+                Val::Rem(top) => top / overlay_rem(1.0),
                 _ => 0.0,
             };
-            top + computed.size().y * computed.inverse_scale_factor()
+            top + computed.size().y / area.overlay_scale()
         })
         .unwrap_or_else(|| overlay_bottom.map_or(0.0, |bottom| bottom.0));
-    let top = Val::Px(script_error_panel_top(above));
+    let top = Val::Rem(overlay_rem(script_error_panel_top(above)));
     let display = if shown { Display::Flex } else { Display::None };
     for mut node in &mut panels {
         if node.display != display || node.top != top {

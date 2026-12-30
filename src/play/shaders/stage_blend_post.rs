@@ -80,6 +80,8 @@ pub struct StageOverlaySlot {
 pub struct StageBlendPostUniform {
     pub camera: Vec4,
     pub screen: Vec4,
+    /// The game's part of the screen texture (`GameArea::uv_rect`).
+    pub area: Vec4,
     pub slots: [StageOverlaySlot; MAX_STAGE_POST_OVERLAYS],
 }
 

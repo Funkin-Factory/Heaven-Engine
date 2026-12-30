@@ -93,7 +93,7 @@ pub fn sync_stage_overlay_masks(
     };
     let stage = stage_cameras.iter().next();
     let size = stage
-        .and_then(|(camera, _)| camera.physical_target_size())
+        .and_then(|(camera, _)| camera.physical_viewport_size())
         .filter(|s| s.x > 0 && s.y > 0);
     let (Some(size), Some((_, layers))) = (size.filter(|_| !zs.is_empty()), stage) else {
         for (entity, _) in &mut mask_cameras {

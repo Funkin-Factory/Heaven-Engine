@@ -4,8 +4,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::core::audio::backend::{
     AudioPlayer, AudioSink, AudioSinkPlayback, PlaybackMode, PlaybackSettings, Volume,
 };
-use bevy::camera::visibility::RenderLayers;
-use bevy::camera::{ScalingMode, Viewport};
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 
@@ -664,123 +662,7 @@ pub(crate) fn clear_glyph_atlases_on_play_exit(
     let Some(mut font_atlases) = font_atlases else {
         return;
     };
-    font_atlases.clear();
-    for mut layout in &mut layouts {
-        layout.set_changed();
-    }
-}
-
-#[derive(Component)]
-pub(crate) struct MenuLetterboxClearCamera;
-
-/// Computes the centered 16:9 (`SCREEN_WIDTH` x `SCREEN_HEIGHT`) viewport rectangle in
-/// physical pixels inside a window of `phys_w` x `phys_h`.
-pub(crate) fn compute_letterbox_viewport(phys_w: u32, phys_h: u32) -> (UVec2, UVec2) {
-    if phys_w == 0 || phys_h == 0 {
-        return (UVec2::ZERO, UVec2::ONE);
-    }
-    let target_aspect = f64::from(SCREEN_WIDTH) / f64::from(SCREEN_HEIGHT);
-    let window_aspect = f64::from(phys_w) / f64::from(phys_h);
-    if (window_aspect - target_aspect).abs() < 1e-4 {
-        return (UVec2::ZERO, UVec2::new(phys_w, phys_h));
-    }
-    if window_aspect > target_aspect {
-        let view_w = ((f64::from(phys_h) * target_aspect).round() as u32).clamp(1, phys_w);
-        let offset_x = (phys_w - view_w) / 2;
-        (UVec2::new(offset_x, 0), UVec2::new(view_w, phys_h))
-    } else {
-        let view_h = ((f64::from(phys_w) / target_aspect).round() as u32).clamp(1, phys_h);
-        let offset_y = (phys_h - view_h) / 2;
-        (UVec2::new(0, offset_y), UVec2::new(phys_w, view_h))
-    }
-}
-
-#[allow(clippy::type_complexity)]
-pub(crate) fn sync_menu_letterbox_system(
-    mut commands: Commands,
-    app_scene: Res<AppScene>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    mut clear_cams: Query<&mut Camera, With<MenuLetterboxClearCamera>>,
-    mut menu_cams: Query<
-        (&mut Camera, &mut Projection),
-        (
-            Or<(
-                With<IsDefaultUiCamera>,
-                With<crate::ui::stickers::StickerCamera>,
-                With<crate::ui::loading::LoadingOverlayCamera>,
-                With<crate::ui::soundtray::SoundTrayOverlayCamera>,
-            )>,
-            Without<MenuLetterboxClearCamera>,
-        ),
-    >,
-) {
-    let menu_active = app_scene.current != ActiveScene::Play;
-
-    if clear_cams.is_empty() {
-        commands.spawn((
-            Camera2d,
-            Camera {
-                order: -100,
-                clear_color: ClearColorConfig::Custom(Color::BLACK),
-                is_active: menu_active,
-                ..default()
-            },
-            Msaa::Off,
-            RenderLayers::none(),
-            MenuLetterboxClearCamera,
-        ));
-    } else {
-        for mut cam in &mut clear_cams {
-            if cam.is_active != menu_active {
-                cam.is_active = menu_active;
-            }
-        }
-    }
-
-    if menu_active {
-        let Some(window) = windows.iter().next() else {
-            return;
-        };
-        let (pos, size) =
-            compute_letterbox_viewport(window.physical_width(), window.physical_height());
-        for (mut cam, mut proj) in &mut menu_cams {
-            let needs_vp = !matches!(
-                &cam.viewport,
-                Some(vp) if vp.physical_position == pos && vp.physical_size == size
-            );
-            if needs_vp {
-                cam.viewport = Some(Viewport {
-                    physical_position: pos,
-                    physical_size: size,
-                    ..default()
-                });
-            }
-            if let Projection::Orthographic(ref mut ortho) = *proj
-                && !matches!(
-                    ortho.scaling_mode,
-                    ScalingMode::Fixed { width, height }
-                        if (width - SCREEN_WIDTH).abs() < f32::EPSILON
-                            && (height - SCREEN_HEIGHT).abs() < f32::EPSILON
-                )
-            {
-                ortho.scaling_mode = ScalingMode::Fixed {
-                    width: SCREEN_WIDTH,
-                    height: SCREEN_HEIGHT,
-                };
-            }
-        }
-    } else {
-        for (mut cam, mut proj) in &mut menu_cams {
-            if cam.viewport.is_some() {
-                cam.viewport = None;
-            }
-            if let Projection::Orthographic(ref mut ortho) = *proj
-                && !matches!(ortho.scaling_mode, ScalingMode::WindowSize)
-            {
-                ortho.scaling_mode = ScalingMode::WindowSize;
-            }
-        }
-    }
+    heaven_app::drop_glyph_atlases(&mut font_atlases, layouts.iter_mut());
 }
 
 pub struct MenuSharedPlugin;
@@ -805,10 +687,6 @@ impl Plugin for MenuSharedPlugin {
                         .chain()
                         .before(crate::ui::results::ResultsSystems),
                 ),
-            )
-            .add_systems(
-                PostUpdate,
-                sync_menu_letterbox_system.before(bevy::camera::CameraUpdateSystems),
             );
     }
 }

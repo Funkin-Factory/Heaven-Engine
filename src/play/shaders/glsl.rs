@@ -14,7 +14,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 /// Bumped whenever the output for the same source changes, so stale cache entries are ignored.
-const CONVERTER_VERSION: u32 = 2;
+const CONVERTER_VERSION: u32 = 3;
 /// Floats available to a shader's uniforms (`FunkinSpriteUniform::custom_0..custom_3`).
 pub const MAX_UNIFORM_FLOATS: usize = 16;
 
@@ -688,7 +688,8 @@ fn heaven_param(i: i32) -> f32 {
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     heaven_post_uv = in.uv;
-    heaven_post_position = in.position;
+    // Pixels of the game's area, which black bars can push away from the window's corner.
+    heaven_post_position = vec4<f32>(in.uv * heaven_tex_size(), in.position.zw);
     heaven_init_uniforms();
     heaven_frag_color = vec4<f32>(0.0);
     heaven_user_main();

@@ -36,6 +36,7 @@ mod freeplay_rank_anim;
 mod freeplay_scripting;
 mod freeplay_transition;
 mod freeplay_vslice;
+mod game_area;
 mod game_over;
 mod gamepad;
 mod genesis_menus;

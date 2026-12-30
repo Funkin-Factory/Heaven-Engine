@@ -174,6 +174,12 @@ fn camera_filters_convert_to_a_fullscreen_post_process_shader() {
             .wesl
             .contains("@group(0) @binding(2) var<uniform> heaven_fx: CustomCameraPostUniform;")
     );
+    // `gl_FragCoord` counts from the game's corner, also with black bars around it.
+    assert!(
+        converted.wesl.contains(
+            "heaven_post_position = vec4<f32>(in.uv * heaven_tex_size(), in.position.zw);"
+        )
+    );
     // The cameras composite in sRGB, so the screen texture is read and written as sRGB, only
     // premultiplied for the OpenFL shader and back.
     assert!(

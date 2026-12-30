@@ -16,7 +16,7 @@ use super::material::FunkinSpriteMaterial;
 pub use attach::attach_stage_and_character_shaders;
 pub(crate) use attach::ensure_character_composite_rt;
 pub use events::parse_wiggle_effect_type;
-pub use update::{sync_stage_blend_post, update_stage_shaders};
+pub use update::{follow_game_area, sync_stage_blend_post, update_stage_shaders};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShaderTargetKind {

@@ -7,6 +7,7 @@ pub mod freeplay;
 pub mod freeplay_data;
 pub mod freeplay_menu;
 pub mod freeplay_preview;
+pub mod fullscreen;
 pub mod genesis_style;
 pub mod loading;
 pub mod main_menu;

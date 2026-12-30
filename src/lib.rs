@@ -210,7 +210,10 @@ fn start_game(mut flags: LaunchFlags) {
                     (MemReportPlugin, PipelineReportPlugin, PipelineWarmupPlugin),
                     LoadingScreenPlugin,
                     SoundTrayPlugin,
-                    ui::screenshot::ScreenshotKeyPlugin,
+                    (
+                        ui::screenshot::ScreenshotKeyPlugin,
+                        ui::fullscreen::FullscreenKeyPlugin,
+                    ),
                     (
                         ui::text_outline::TextOutlinePlugin,
                         ui::crisp_text::CrispTextPlugin,

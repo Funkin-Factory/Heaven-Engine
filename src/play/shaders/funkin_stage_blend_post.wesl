@@ -15,6 +15,8 @@ struct StageBlendPostUniform {
     camera: vec4<f32>,
     // (screen_w, screen_h, reserved, reserved)
     screen: vec4<f32>,
+    // The game's part of the screen texture: (left, top, width, height)
+    area: vec4<f32>,
     slots: array<StageOverlaySlot, 4>,
 };
 
@@ -69,12 +71,17 @@ fn apply_openfl_hardlight(bg: vec3<f32>, src: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let sampled = textureSampleLevel(screen_texture, screen_sampler, in.uv, 0.0);
+    let game_uv = (in.uv - post.area.xy) / post.area.zw;
+    if any(game_uv < vec2<f32>(0.0)) || any(game_uv > vec2<f32>(1.0)) {
+        // The black bars around the game.
+        return sampled;
+    }
     // The cameras composite in sRGB, so the screen texture holds sRGB values.
     var bg_srgb = clamp(sampled.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
 
     let zoom = max(post.camera.z, 0.05);
     let screen_sz = max(post.screen.xy, vec2<f32>(1.0));
-    let flx_screen = screen_sz * 0.5 + (in.uv - vec2<f32>(0.5)) * (screen_sz / zoom);
+    let flx_screen = screen_sz * 0.5 + (game_uv - vec2<f32>(0.5)) * (screen_sz / zoom);
     let cam_scroll = post.camera.xy - screen_sz * 0.5;
     let count = clamp(i32(round(post.camera.w)), 0, 4);
 
@@ -104,7 +111,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         }
 
         let tex_sample = sample_overlay_slot(i, ov_uv);
-        let covered = clamp(sample_mask_slot(i, in.uv), 0.0, 1.0);
+        let covered = clamp(sample_mask_slot(i, game_uv), 0.0, 1.0);
         let eff_alpha = clamp(tex_sample.a * alpha * (1.0 - covered), 0.0, 1.0);
         if eff_alpha <= 0.0001 {
             continue;

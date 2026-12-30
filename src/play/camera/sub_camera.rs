@@ -2,6 +2,7 @@ use bevy::camera::Viewport;
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use heaven_app::{GameArea, SelfPlacedCamera, fix_projection_size};
 
 use crate::utils::constants::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
@@ -22,7 +23,7 @@ pub struct SubCamera {
 }
 
 /// Maps a logical `[x, y, width, height]` rectangle in 1280x720 coordinates to physical
-/// `(origin, size)` viewport coordinates clamped to `window_physical`.
+/// `(origin, size)` viewport coordinates, clamped to the part of the window the game covers.
 ///
 /// Returns `None` if the window or rectangle is empty, or if clamping produces zero area.
 pub fn logical_to_physical_viewport(
@@ -30,25 +31,36 @@ pub fn logical_to_physical_viewport(
     window_physical: [u32; 2],
 ) -> Option<(UVec2, UVec2)> {
     let [win_w, win_h] = window_physical;
-    if win_w == 0 || win_h == 0 || rect[2] <= 0.0 || rect[3] <= 0.0 {
+    let area = GameArea::in_window(win_w, win_h)?;
+    if rect[2] <= 0.0 || rect[3] <= 0.0 {
         return None;
     }
 
-    let win_w_f = win_w as f32;
-    let win_h_f = win_h as f32;
-    let sx = win_w_f / SCREEN_WIDTH;
-    let sy = win_h_f / SCREEN_HEIGHT;
+    let size = area.size.as_vec2();
+    let (sx, sy) = (size.x / SCREEN_WIDTH, size.y / SCREEN_HEIGHT);
 
-    let x0 = (rect[0] * sx).round().clamp(0.0, win_w_f) as u32;
-    let y0 = (rect[1] * sy).round().clamp(0.0, win_h_f) as u32;
-    let x1 = ((rect[0] + rect[2]) * sx).round().clamp(0.0, win_w_f) as u32;
-    let y1 = ((rect[1] + rect[3]) * sy).round().clamp(0.0, win_h_f) as u32;
+    let x0 = (rect[0] * sx).round().clamp(0.0, size.x) as u32;
+    let y0 = (rect[1] * sy).round().clamp(0.0, size.y) as u32;
+    let x1 = ((rect[0] + rect[2]) * sx).round().clamp(0.0, size.x) as u32;
+    let y1 = ((rect[1] + rect[3]) * sy).round().clamp(0.0, size.y) as u32;
 
     if x1 <= x0 || y1 <= y0 {
         return None;
     }
 
-    Some((UVec2::new(x0, y0), UVec2::new(x1 - x0, y1 - y0)))
+    Some((
+        area.origin + UVec2::new(x0, y0),
+        UVec2::new(x1 - x0, y1 - y0),
+    ))
+}
+
+/// Game pixels a viewport of `physical_size` shows, so what a sub-camera draws grows and shrinks
+/// with the window like the rest of the game.
+pub(crate) fn sub_camera_view_size(physical_size: UVec2, window_physical: [u32; 2]) -> Vec2 {
+    let scale = GameArea::in_window(window_physical[0], window_physical[1])
+        .unwrap_or_default()
+        .scale();
+    physical_size.as_vec2() / scale
 }
 
 /// Spawns a secondary / picture-in-picture `Camera2d` with a clamped physical viewport.
@@ -87,6 +99,7 @@ pub fn spawn_sub_camera(
             },
             Msaa::Off,
             RenderLayers::layer(layer as usize),
+            SelfPlacedCamera,
             Transform::from_xyz(pos[0], pos[1], 0.0),
             Projection::from(OrthographicProjection {
                 scale,
@@ -144,6 +157,10 @@ pub fn sync_sub_camera_viewports_system(
             (None, None) => false,
             _ => true,
         };
+        if let Some(viewport) = &next_viewport {
+            let view_size = sub_camera_view_size(viewport.physical_size, window_physical);
+            fix_projection_size(&mut projection, view_size);
+        }
         if viewport_changed {
             camera.viewport = next_viewport;
         }

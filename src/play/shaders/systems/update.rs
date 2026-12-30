@@ -17,7 +17,7 @@ use super::super::defs::{
     SHADER_MODE_WIGGLE,
 };
 use super::super::material::FunkinSpriteMaterial;
-use super::super::rain_post::RainCameraEffect;
+use super::super::rain_post::{FULL_AREA, RainCameraEffect};
 use super::super::stage_blend_mask::StageOverlayMasks;
 use super::super::stage_blend_post::{
     MAX_STAGE_POST_OVERLAYS, StageBlendPostImages, StageBlendPostUniform, StageOverlaySlot,
@@ -327,6 +327,8 @@ pub fn sync_stage_blend_post(
     let mut uniform = StageBlendPostUniform {
         camera: Vec4::new(cx, cy, zoom, count as f32),
         screen: Vec4::new(SCREEN_WIDTH, SCREEN_HEIGHT, 0.0, 0.0),
+        // `follow_game_area` keeps it.
+        area: FULL_AREA,
         slots: [StageOverlaySlot {
             rect: Vec4::ZERO,
             params: Vec4::new(0.0, 0.0, 0.0, -1.0),
@@ -374,6 +376,7 @@ pub fn sync_stage_blend_post(
     for (cam_entity, u_opt, img_opt) in &mut cameras {
         match (u_opt, img_opt) {
             (Some(mut cur_u), Some(mut cur_i)) => {
+                uniform.area = cur_u.area;
                 if *cur_u != uniform {
                     *cur_u = uniform;
                 }
@@ -386,6 +389,25 @@ pub fn sync_stage_blend_post(
                     .entity(cam_entity)
                     .insert((uniform, next_images.clone()));
             }
+        }
+    }
+}
+
+/// Tells the shaders that read the whole window's texture which part of it is the game.
+pub fn follow_game_area(
+    area: Option<Res<heaven_app::GameArea>>,
+    mut rain: Query<&mut RainCameraEffect>,
+    mut blend: Query<&mut StageBlendPostUniform>,
+) {
+    let next = area.map_or(FULL_AREA, |area| area.uv_rect());
+    for mut effect in &mut rain {
+        if effect.area != next {
+            effect.area = next;
+        }
+    }
+    for mut uniform in &mut blend {
+        if uniform.area != next {
+            uniform.area = next;
         }
     }
 }

@@ -573,13 +573,9 @@ fn manage_play_scene_transitions(
                 }
                 transition_freeze::FreezePhase::Capturing => {
                     let dt = freeze.time.delta_secs();
-                    let window_size = freeze.window_size();
-                    let ready = freeze.freeze.step_capture(
-                        dt,
-                        &mut commands,
-                        &mut scripts.images,
-                        window_size,
-                    );
+                    let ready = freeze
+                        .freeze
+                        .step_capture(dt, &mut commands, &mut scripts.images);
                     if !ready {
                         return;
                     }

@@ -14,9 +14,11 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::view::window::screenshot::{CapturedScreenshots, Screenshot, ScreenshotCaptured};
 use bevy::window::PrimaryWindow;
+use heaven_app::GameArea;
 
 use crate::play::scene::PlayState;
 use crate::play::types::PlayPhase;
+use crate::utils::constants::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 const FREEZE_RENDER_LAYER: usize = 28;
 /// Above the game, HUD and pause cameras, below the loading screen and script error overlay.
@@ -65,6 +67,20 @@ pub(crate) fn should_release(in_play_scene: bool, phase: PlayPhase, ready_frames
             && ready_frames >= RELEASE_AFTER_READY_FRAMES)
 }
 
+/// Draws a capture of the window over the game: only the part the game covered, without the black
+/// bars, at the game's size, so it stays in place if the window is resized meanwhile.
+pub(crate) fn frozen_frame_sprite(width: u32, height: u32) -> Sprite {
+    let area = GameArea::in_window(width, height).unwrap_or_default();
+    Sprite {
+        custom_size: Some(Vec2::new(SCREEN_WIDTH, SCREEN_HEIGHT)),
+        rect: Some(Rect::from_corners(
+            area.origin.as_vec2(),
+            (area.origin + area.size).as_vec2(),
+        )),
+        ..default()
+    }
+}
+
 #[derive(Resource, Default)]
 pub(crate) struct TransitionFreeze {
     pub(crate) phase: FreezePhase,
@@ -99,7 +115,6 @@ impl TransitionFreeze {
         dt_s: f32,
         commands: &mut Commands,
         images: &mut Assets<Image>,
-        window_size: Vec2,
     ) -> bool {
         self.waited_s += dt_s;
         let frame = self.captured.lock().ok().and_then(|mut guard| guard.take());
@@ -110,7 +125,7 @@ impl TransitionFreeze {
         if step == CaptureStep::AdvanceWithoutFrame {
             warn!("[Transition] last frame capture timed out; switching songs over black");
         }
-        self.spawn_overlay(commands, images, frame, window_size);
+        self.spawn_overlay(commands, images, frame);
         self.phase = FreezePhase::Holding;
         true
     }
@@ -120,7 +135,6 @@ impl TransitionFreeze {
         commands: &mut Commands,
         images: &mut Assets<Image>,
         frame: Option<Image>,
-        window_size: Vec2,
     ) {
         let layer = RenderLayers::layer(FREEZE_RENDER_LAYER);
         let camera = commands
@@ -139,12 +153,8 @@ impl TransitionFreeze {
         if let Some(mut image) = frame {
             // Screenshots arrive CPU-only (`MAIN_WORLD`); the overlay needs the GPU copy.
             image.asset_usage = RenderAssetUsages::RENDER_WORLD;
-            let handle = images.add(image);
-            let sprite = Sprite {
-                image: handle,
-                custom_size: Some(window_size),
-                ..default()
-            };
+            let mut sprite = frozen_frame_sprite(image.width(), image.height());
+            sprite.image = images.add(image);
             let ent = commands
                 .spawn((sprite, Transform::default(), Visibility::Visible, layer))
                 .id();
@@ -176,12 +186,6 @@ impl TransitionFreezeParams<'_, '_> {
     /// songs directly.
     pub(crate) fn can_freeze(&self) -> bool {
         self.capture.is_some() && self.windows.single().is_ok()
-    }
-
-    pub(crate) fn window_size(&self) -> Vec2 {
-        self.windows.single().map_or(Vec2::new(1280.0, 720.0), |w| {
-            Vec2::new(w.width(), w.height())
-        })
     }
 }
 

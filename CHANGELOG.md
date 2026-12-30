@@ -9,6 +9,7 @@ History before this file exists only in `git log`.
 
 ### Added
 
+- The fullscreen key (`FULLSCREEN`, F11) works: it switches between the window and borderless fullscreen in every scene, as in V-Slice (`ui::fullscreen`). It was listed in the controls but nothing handled it.
 - Yellow notice when something outside the game holds it well below the frame rate its settings ask for, such as AMD HYPR-RX Eco at 60 FPS. It needs 5 steady seconds under 85 %, checks that the game is waiting for the screen with the GPU mostly idle, so a computer that cannot keep up gets no notice, and shows once per session. It fades out by itself after 10 seconds, stays while the pointer is over it, and has a Dismiss button for mouse, touch and Ctrl + D. The GPU's work time needs `wgpu` 30.0.2 (MIT OR Apache-2.0) as a direct dependency; Bevy already builds that version, so it adds no build cost.
 - VSync option `VRR` for G-Sync / FreeSync screens (Display & Graphics > VSync): VSync plus an automatic FPS cap just below the refresh rate of the screen the window is on (138 at 144 Hz), instead of the FPS option. It avoids tearing without the latency of waiting for a fixed refresh. The screen and driver must have VRR turned on; the game cannot detect it.
 - Options: a notice above the panel for settings that are only read at startup. It warns while one is selected and, once one changed, lists what is waiting for a restart on every tab.
@@ -619,6 +620,13 @@ History before this file exists only in `git log`.
 
 ### Fixed
 
+- Resizing the window works in every screen as in V-Slice (`FullScreenScaleMode`): the whole 1280x720 game is scaled by one factor, centered, with black bars when the window is not 16:9 (`heaven_app::GameArea`). Songs, the pause menu, Game Over and cutscenes kept their size and showed more or less of the stage instead; menus did scale, but with grey bars. It replaces `sync_menu_letterbox_system`, which only listed the menu cameras: every camera that draws to the window is now fitted unless it has `SelfPlacedCamera`. Not included: V-Slice also widens the game up to 20:9 when it changes screen in a window wider than 16:9; here the bars stay.
+- The QuickPanel, performance overlay, error panel and FPS notice kept their size in pixels when the window changed. The QuickPanel now scales with the game; the others cover the whole window and scale too, but never below their own size, like V-Slice's debug display. The glyphs drawn for each size are dropped during and after a resize, so dragging the window's edge does not fill the memory.
+- Camera shaders (`set_cam_shader`), rain and the stage's `overlay` / `hardlight` / `add` props use the game's part of the window, so black bars do not stretch or shift them. A shader on a sub-camera changed the whole screen; it now only changes that camera's rectangle, and `gl_FragCoord` counts from its corner.
+- Moving the window to a screen with another scale factor, or getting the scale after the window opens as on Wayland, no longer draws one frame with the black bars and sub-cameras in the wrong place: Bevy resized their viewports a second time (`keep_viewports_on_rescale`).
+- Leaving a fullscreen start (`autoFullscreen`) gives a 1280x720 window on Windows, X11 and Wayland instead of 800x600: the window is created at the game's size and switched to fullscreen before its first frame (`heaven_app::enter_fullscreen`).
+- Sub-cameras (`create_cam`) show the same part of the stage at any window size; they showed more of it in a larger window.
+- Story Mode: the last frame kept on screen while the next song loads stays in place if the window is resized meanwhile.
 - CI: `Build Heaven Engine` failed before compiling because its partial checkout left out `vendor/`, which `[patch.crates-io]` needs since `bevy_sprite_render` is vendored.
 - Tests: script API tests failed at random (`AlreadyExists` in `temp_registry`). Tests running in parallel shared a temporary folder and deleted each other's; every call of the shared helpers now gets its own (`tests/unit/temp_path.rs`).
 - Options: the value in the sidebar preview was drawn over the category name. Its text box had a fixed height, and Bevy centres the box instead of the text.

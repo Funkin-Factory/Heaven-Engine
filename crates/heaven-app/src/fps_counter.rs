@@ -2,6 +2,7 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::time::Real;
 
+use crate::game_area::{GameArea, SelfPlacedCamera, overlay_rem};
 use crate::process_memory::{ProcessMemory, process_memory};
 
 const FPS_REFRESH_INTERVAL_S: f64 = 0.25;
@@ -36,8 +37,8 @@ impl Default for DebugDisplayConfig {
     }
 }
 
-/// Bottom edge of the performance overlay as laid out, in logical pixels from the top of the
-/// window; zero while it is hidden. Other overlays in the top-left corner sit below it.
+/// Bottom edge of the performance overlay as laid out, in overlay pixels ([`overlay_rem`]) from the
+/// top of the window; zero while it is hidden. Other overlays in the top-left corner sit below it.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Default)]
 pub struct DebugDisplayBottom(pub f32);
 
@@ -64,7 +65,7 @@ impl Plugin for FpsCounterPlugin {
     }
 }
 
-/// Gap between the top of the window and the overlay, in logical pixels.
+/// Gap between the top of the window and the overlay, in overlay pixels.
 const OVERLAY_TOP_PX: f32 = 12.0;
 
 #[derive(Component)]
@@ -100,6 +101,7 @@ fn spawn_fps_counter(mut commands: Commands) {
             },
             Msaa::Off,
             RenderLayers::none(),
+            SelfPlacedCamera,
             FpsOverlayCamera,
         ))
         .id();
@@ -114,11 +116,11 @@ fn spawn_fps_counter(mut commands: Commands) {
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(16.0),
-                top: Val::Px(OVERLAY_TOP_PX),
-                padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                left: Val::Rem(overlay_rem(16.0)),
+                top: Val::Rem(overlay_rem(OVERLAY_TOP_PX)),
+                padding: UiRect::axes(Val::Rem(overlay_rem(8.0)), Val::Rem(overlay_rem(4.0))),
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(2.0),
+                row_gap: Val::Rem(overlay_rem(2.0)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
@@ -131,7 +133,7 @@ fn spawn_fps_counter(mut commands: Commands) {
             parent.spawn((
                 Text::new("FPS: --"),
                 TextFont {
-                    font_size: FontSize::Px(18.0),
+                    font_size: FontSize::Rem(overlay_rem(18.0)),
                     ..default()
                 },
                 TextColor(Color::WHITE),
@@ -142,7 +144,7 @@ fn spawn_fps_counter(mut commands: Commands) {
             parent.spawn((
                 Text::new("MS: --"),
                 TextFont {
-                    font_size: FontSize::Px(14.0),
+                    font_size: FontSize::Rem(overlay_rem(14.0)),
                     ..default()
                 },
                 TextColor(sub_color),
@@ -153,7 +155,7 @@ fn spawn_fps_counter(mut commands: Commands) {
             parent.spawn((
                 Text::new("RAM: --"),
                 TextFont {
-                    font_size: FontSize::Px(14.0),
+                    font_size: FontSize::Rem(overlay_rem(14.0)),
                     ..default()
                 },
                 TextColor(sub_color),
@@ -168,7 +170,7 @@ fn spawn_fps_counter(mut commands: Commands) {
                 },
                 Text::new("LUA GC: --"),
                 TextFont {
-                    font_size: FontSize::Px(14.0),
+                    font_size: FontSize::Rem(overlay_rem(14.0)),
                     ..default()
                 },
                 TextColor(Color::srgb(0.68, 0.88, 1.0)),
@@ -273,15 +275,16 @@ fn sync_debug_display_config(
 }
 
 /// Publishes where the overlay ends, from its laid-out size (it changes with the mode, the Lua
-/// GC line and the window's scale factor).
+/// GC line and the window's size).
 fn track_overlay_bottom(
     config: Res<DebugDisplayConfig>,
+    area: Res<GameArea>,
     root_q: Query<&ComputedNode, With<FpsOverlayRoot>>,
     mut bottom: ResMut<DebugDisplayBottom>,
 ) {
     let next = match (config.mode, root_q.iter().next()) {
         (DebugDisplayMode::Off, _) | (_, None) => 0.0,
-        (_, Some(node)) => OVERLAY_TOP_PX + node.size().y * node.inverse_scale_factor(),
+        (_, Some(node)) => OVERLAY_TOP_PX + node.size().y / area.overlay_scale(),
     };
     // Only on a change, so readers can rely on change detection.
     if (bottom.0 - next).abs() > 0.01 {

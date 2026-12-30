@@ -5,16 +5,21 @@ use bevy::asset::{AssetApp, AssetPlugin};
 use bevy::prelude::*;
 use bevy::render::RenderPlugin;
 use bevy::render::settings::{Backends, MemoryHints, WgpuSettings};
-use bevy::window::{MonitorSelection, PresentMode, WindowPosition};
+use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode, WindowPosition};
 use bevy::winit::WinitSettings;
 
 mod fps_counter;
+mod game_area;
 mod paths;
 mod process_memory;
 mod text2d_shadow_fix;
 use fps_counter::FpsCounterPlugin;
 pub use fps_counter::{
     DebugDisplayBottom, DebugDisplayConfig, DebugDisplayMetrics, DebugDisplayMode,
+};
+pub use game_area::{
+    FitGameArea, GAME_HEIGHT, GAME_WIDTH, GameArea, GameAreaPlugin, SelfPlacedCamera,
+    drop_glyph_atlases, fix_projection_size, overlay_rem,
 };
 pub use paths::{
     ANDROID_CACHE_DIR_ENV, ANDROID_FILES_DIR_ENV, ANDROID_MODS_DIR_ENV, BuildProfile, TargetOs,
@@ -51,8 +56,8 @@ impl Default for WindowConfig {
     fn default() -> Self {
         Self {
             title: "Heaven Engine".to_string(),
-            width: 1280,
-            height: 720,
+            width: GAME_WIDTH as u32,
+            height: GAME_HEIGHT as u32,
             vsync: false,
             present_mode: None,
             fullscreen: false,
@@ -183,11 +188,6 @@ pub fn build_app(config: WindowConfig) -> App {
     } else {
         PresentMode::AutoNoVsync
     });
-    let window_mode = if config.fullscreen {
-        bevy::window::WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
-    } else {
-        bevy::window::WindowMode::Windowed
-    };
     let assets_path = config
         .assets_dir
         .unwrap_or_else(resolve_assets_dir)
@@ -239,7 +239,8 @@ pub fn build_app(config: WindowConfig) -> App {
                     title: config.title,
                     resolution: (config.width, config.height).into(),
                     position: WindowPosition::Centered(MonitorSelection::Primary),
-                    mode: window_mode,
+                    // Shown by `enter_fullscreen`.
+                    visible: !config.fullscreen,
                     present_mode,
                     ..default()
                 }),
@@ -248,8 +249,12 @@ pub fn build_app(config: WindowConfig) -> App {
         // GilrsPlugin (gamepads) stays enabled: controller support (`core::input::gamepad`)
         // depends on it, and it only drains pending device events each frame.
     )
-    .add_plugins((FpsCounterPlugin, Text2dShadowOrderPlugin))
+    .add_plugins((GameAreaPlugin, FpsCounterPlugin, Text2dShadowOrderPlugin))
     .add_systems(Startup, spawn_main_camera);
+
+    if config.fullscreen {
+        app.add_systems(Startup, enter_fullscreen);
+    }
 
     if let Some(msg) = memory_hints_msg {
         app.add_systems(Startup, move || info!("{msg}"));
@@ -268,6 +273,16 @@ pub fn run_window(config: WindowConfig, configure: impl FnOnce(&mut App)) {
     let mut app = build_app(config);
     configure(&mut app);
     app.run();
+}
+
+/// Starts the game in fullscreen. The window is created hidden at its own size and switched before
+/// its first frame: created in fullscreen, winit gives it 800x600 to go back to, and Wayland takes
+/// no other size until it has left fullscreen.
+pub fn enter_fullscreen(mut windows: Query<&mut Window, With<PrimaryWindow>>) {
+    for mut window in &mut windows {
+        window.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Primary);
+        window.visible = true;
+    }
 }
 
 fn spawn_main_camera(mut commands: Commands) {

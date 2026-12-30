@@ -12,6 +12,9 @@ use bevy::shader::ShaderRef;
 
 use super::defs::{CameraRainSpec, FUNKIN_SCREEN_HEIGHT};
 
+/// `area` of a game that covers the whole window.
+pub const FULL_AREA: Vec4 = Vec4::new(0.0, 0.0, 1.0, 1.0);
+
 #[derive(Component, ExtractComponent, Clone, Copy, ShaderType, Reflect, Debug)]
 #[extract_app(RenderApp)]
 #[reflect(Component)]
@@ -19,6 +22,8 @@ pub struct RainCameraEffect {
     pub bounds: Vec4,
     pub screen_and_scale: Vec4,
     pub time_and_color: Vec4,
+    /// The game's part of the screen texture (`GameArea::uv_rect`).
+    pub area: Vec4,
 }
 
 impl Default for RainCameraEffect {
@@ -32,6 +37,7 @@ impl Default for RainCameraEffect {
                 0.0,
             ),
             time_and_color: Vec4::new(1.0, 0.4, 0.5019608, 0.8),
+            area: FULL_AREA,
         }
     }
 }
@@ -52,6 +58,7 @@ impl RainCameraEffect {
                 spec.rain_color[1],
                 spec.rain_color[2],
             ),
+            area: FULL_AREA,
         }
     }
 }

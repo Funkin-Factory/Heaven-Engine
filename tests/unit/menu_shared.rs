@@ -88,28 +88,6 @@ fn glyph_atlases_are_dropped_and_text_relaid_out_when_leaving_play() {
 }
 
 #[test]
-fn compute_letterbox_viewport_preserves_16_by_9_aspect_ratio() {
-    use bevy::math::UVec2;
-
-    // Exact 16:9 fills the entire window with zero bars.
-    assert_eq!(
-        compute_letterbox_viewport(1920, 1080),
-        (UVec2::ZERO, UVec2::new(1920, 1080))
-    );
-    // Ultrawide 21:9 (2560x1080) centers a 1920x1080 viewport with side bars.
-    assert_eq!(
-        compute_letterbox_viewport(2560, 1080),
-        (UVec2::new(320, 0), UVec2::new(1920, 1080))
-    );
-    // 4:3 (1280x960) centers a 1280x720 viewport with top/bottom bars.
-    assert_eq!(
-        compute_letterbox_viewport(1280, 960),
-        (UVec2::new(0, 120), UVec2::new(1280, 720))
-    );
-    assert_eq!(compute_letterbox_viewport(0, 0), (UVec2::ZERO, UVec2::ONE));
-}
-
-#[test]
 fn back_on_the_title_quits_only_once_the_screen_is_not_fading() {
     use crate::input::Controls;
     use crate::ui::title::{TitleState, tick_title_system};
