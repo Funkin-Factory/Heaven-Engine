@@ -54,6 +54,7 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::tasks::AsyncComputeTaskPool;
 use thiserror::Error;
 
+use super::sprite_trim::VisibleCells;
 use crate::core::preferences::{TextureQuality, UserPreferences};
 use crate::play::notes::effects::blend_alpha::convert_screen_image_to_alpha;
 
@@ -396,6 +397,27 @@ fn load_with_image_loader(
 
 type ProcessedKey = (String, TextureLoad, TextureEncoding);
 
+/// Filled when the texture is prepared; `None` inside when all of it is needed.
+type CellsSlot = Arc<OnceLock<Option<VisibleCells>>>;
+
+/// The visible cells of each live texture, by the address of its handle, which no other handle has
+/// while the weak reference exists.
+fn cells_slots() -> &'static Mutex<HashMap<usize, (Weak<StrongHandle>, CellsSlot)>> {
+    static MAP: OnceLock<Mutex<HashMap<usize, (Weak<StrongHandle>, CellsSlot)>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Which parts of a texture of [`load_texture`] have something to draw. `None` for other textures,
+/// and an empty slot while it loads.
+pub(crate) fn visible_cells_of(image: &Handle<Image>) -> Option<CellsSlot> {
+    let Handle::Strong(strong) = image else {
+        return None;
+    };
+    let map = cells_slots().lock().unwrap_or_else(|e| e.into_inner());
+    map.get(&(Arc::as_ptr(strong) as usize))
+        .map(|(_, slot)| Arc::clone(slot))
+}
+
 /// Live handles of textures created through `add_async`, so loading the same path twice shares
 /// one GPU texture like `AssetServer::load` does. Holds weak references only. The map is global
 /// but asset ids are per `AssetServer`: `load_processed` only reuses a handle that the calling
@@ -432,6 +454,9 @@ fn load_processed(
     let server = asset_server.clone();
     let cache_dir = encoding.is_bc3().then(default_cache_dir).flatten();
     let job_path = path.clone();
+    // Atlas sheets are drawn frame by frame, and their frames are already cut out.
+    let cells = (!opts.atlas_only).then(CellsSlot::default);
+    let job_cells = cells.clone();
     // `add_async` registers the handle with this server as `Loading`, so
     // `PlayPreloadTracker` waits on it through `AssetServer::get_load_state`.
     let handle = asset_server.add_async(async move {
@@ -446,6 +471,9 @@ fn load_processed(
                 .inspect_err(|err| {
                     crate::core::missing_assets::report_missing(job_path.clone(), err.reason());
                 })?;
+            if let Some(slot) = &job_cells {
+                let _ = slot.set(visible_cells(&prepared.image));
+            }
             let ms = started.elapsed().as_secs_f64() * 1000.0;
             match prepared.from {
                 // First-time encodes are paid once per file and quality: worth an info line.
@@ -469,8 +497,26 @@ fn load_processed(
             map.retain(|_, weak| weak.strong_count() > 0);
         }
         map.insert(key, Arc::downgrade(strong));
+        if let Some(slot) = cells {
+            let mut slots = cells_slots().lock().unwrap_or_else(|e| e.into_inner());
+            if slots.len() > 256 {
+                slots.retain(|_, (weak, _)| weak.strong_count() > 0);
+            }
+            slots.insert(Arc::as_ptr(strong) as usize, (Arc::downgrade(strong), slot));
+        }
     }
     handle
+}
+
+/// The cells of a prepared `image`, from the pixels it will upload.
+pub(crate) fn visible_cells(image: &Image) -> Option<VisibleCells> {
+    let size = (image.width(), image.height());
+    let uploaded = if is_reduced(image) {
+        TextureEncoding::HalfRgba8.uploaded_size(size.0, size.1)
+    } else {
+        size
+    };
+    VisibleCells::of(image, uploaded)
 }
 
 /// `true` when `strong` is the live handle `asset_server` holds for its id, i.e. it was created

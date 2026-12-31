@@ -72,6 +72,7 @@ coverage. Current ignored tests:
 | `chart_scale::chart_scale_troll_200k` | slow benchmark: 200k-note synthetic chart |
 | `chart_scale::chart_scale_meme_1m` | slow benchmark: 1M-note synthetic chart (~150 MiB) |
 | `cutscene_video::extracts_embedded_mkv_subtitles_for_week7_cutscenes` | working `ffmpeg` |
+| `sprite_trim::the_picture_is_the_same_with_and_without_the_optimisations` | a GPU: draws stage pictures with and without the shared window copy and the trimmed meshes |
 | `video_sprite::a_video_shows_its_first_frame_holds_while_paused_and_ends` | working `ffmpeg` (writes its own test video) |
 
 ## Adding a test
@@ -86,7 +87,7 @@ coverage. Current ignored tests:
 
 ## Profiling and leak-check scripts (Linux)
 
-Two scripts under `scripts/` automate release memory and leak measurements (see
+Scripts under `scripts/` automate frame-time, memory and leak measurements of release builds (see
 [PERFORMANCE-PLAN.md](PERFORMANCE-PLAN.md)):
 
 - `scripts/mem-sample.sh`: launches `heaven` and samples `/proc/$pid/status` + `smaps` every
@@ -94,6 +95,11 @@ Two scripts under `scripts/` automate release memory and leak measurements (see
 - `scripts/mem-cycle.py`: drives repeated song→song or full `Title → MainMenu → Freeplay → Song`
   (`--via-menu --include-title`) cycles over `--editor-bridge` and logs memory/entity/asset
   slopes per cycle.
+- `scripts/bench.py`: plays the same stretch of songs with two or more builds, in alternating
+  order, and prints tables of frame times, CPU, GPU and memory. Example:
+  `scripts/bench.py -b old=PATH -b new=PATH -r 3 stress tremendous:hard`. Add `--fps 60` for a
+  capped run and `--passes` for the GPU time of each render pass. Build both with the same
+  profile, and do not compile meanwhile.
 
 ## Chart-scale benchmark
 

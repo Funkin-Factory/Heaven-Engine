@@ -9,6 +9,7 @@ History before this file exists only in `git log`.
 
 ### Added
 
+- `scripts/bench.py` compares the frame times, CPU, GPU and memory of builds over the same stretch of songs, with `HEAVEN_FRAME_REPORT`, `HEAVEN_FRAME_REPORT_WINDOW` and `HEAVEN_FRAME_REPORT_PASSES` (`utils::frame_report`).
 - Mods can replace and patch the game's files without scripts, as V-Slice (Polymod) mods do; guide in `docs/REPLACING-ASSETS.md`. A `_merge/<file>.json` is now a JSON Patch, with JSONPath too (`mods::json_patch`, no new dependency); before, such a file overwrote the whole JSON. The object form still works.
 - Menu scripts can put sprites, texts, tweens, timers and sounds on the menus and read keys there (`ui::menu_stage`), with the same functions as in songs. `set_menu_input(enabled)` stops the menu from reading keys behind a popup and `fade_menu_music(volume, duration_s)` fades its music. Found missing, like the entries below, while porting V.S. Whitty: X-PANSION.
 - Freeplay (V-Slice view): locked songs are drawn as in the original game (gray capsule, dark title, lock), new songs carry the NEW tag (`set_freeplay_new(song, is_new[, difficulty])`), and capsule icons with a `transition` animation play it when selected and rewind it when left. `on_freeplay_locked(e)` runs when a locked song is accepted and can be canceled to answer with another sound.
@@ -632,6 +633,7 @@ History before this file exists only in `git log`.
 
 ### Fixed
 
+- Playing one song after another without going through a menu (Story Mode, the editor) kept the glyph atlases of every song in memory, about 2 MiB each time. They are dropped when the next song starts to load, as when leaving to the menus.
 - Local VS Camellia port: TremENDouS and Nacreous Snowmelt return to normal scroll velocity one measure after each tempo ramp on both sides and all three difficulties. Added a local chart regression test.
 - Mods: malformed JSON patches and missing JSONPath destinations now leave the original data intact. A failed or read-only patch preserves the original bytes used by replays. Each independent patch records just the edits it may need to undo, avoiding a full chart copy per patch.
 - Menu scripts: `set_menu_input(false)` also blocks Back, Accept and the secret sequence on the title screen. Keyboard activity and popups reset the 37.5-second attract delay. Hold the bound Accept key to skip a trailer.
@@ -1097,6 +1099,12 @@ History before this file exists only in `git log`.
   chart and could re-emit already spawned notes because `next_note_index` was not adjusted.
 
 ### Changed
+- Performance (method and results in `docs/PERFORMANCE-PLAN.md`). Nothing is drawn with less quality and no setting changed:
+  - Songs with scroll velocity no longer keep every note up to the last velocity change in play. Notes are taken by time, plus the later ones the scroll already shows (`play::notes::strum::early_notes`). In those songs `notes()` and `on_note_incoming` therefore cover the notes that are near or in view, as in the others, instead of most of the chart from the start.
+  - The systems of a frame run one after another instead of each on a thread pool (`utils::serial_schedules`): they are so short that handing them out took most of the CPU time and made frames late even at 60 FPS. The game and the renderer still run in parallel. On macOS the render schedule keeps Bevy's executor. On Windows the executable asks for 8 MiB of stack for its main thread, where scripts now run, as Linux and macOS already give.
+  - Stacked cameras copy their shared picture to the window once instead of once each (`core::render::shared_output`), and the cameras of the volume tray, the error panel and the performance overlay stop while those are hidden.
+  - Large pictures with transparent areas, such as stage curtains, are drawn without them (`core::render::sprite_trim`).
+  - Up to three stage props load at once, so each no longer waits for the frame after the one before it: at 60 FPS stages with many props load much sooner.
 - Windows: `HEAVEN_WGPU_MEMORY_HINTS` now defaults to `memory`. Measured on a laptop with no change in frame times or song loading: 33-41 % less video memory on an RTX 4050, and 230-300 MiB less RAM on its integrated Radeon 760M, which has no memory of its own. `performance` restores the old behaviour; other systems keep it.
 - The engine and assets repositories moved to the `Funkin-Factory` GitHub organization: the submodule URL, the crash dialog's bug report link, `scripts/fetch-bin.mjs` and the README point there. Existing clones: `git remote set-url origin https://github.com/Funkin-Factory/Heaven-Engine.git && git submodule sync`.
 - The engine is now versioned as an alpha, `0.1.0-alpha.1`, instead of a dated prototype: it is

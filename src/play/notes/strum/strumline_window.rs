@@ -66,6 +66,8 @@ impl Strumline {
     /// Returns the index of the inserted note.
     pub fn insert_note_sorted(&mut self, sprite: NoteSprite) -> usize {
         let time_ms = sprite.data.time_ms;
+        self.early_search
+            .note_hold_length(sprite.data.sustain_length_ms);
         let pos = self
             .notes
             .partition_point(|n| n.data.time_ms.total_cmp(&time_ms).is_le());
@@ -82,6 +84,9 @@ impl Strumline {
             shift(&mut tween.note_idx);
         }
         for idx in &mut self.pending_incoming_notes {
+            shift(idx);
+        }
+        for idx in &mut self.early_notes {
             shift(idx);
         }
         if pos < self.next_note_index {
@@ -135,8 +140,11 @@ impl Strumline {
         } else {
             SCREEN_HEIGHT
         };
-        for idx in self.active_start_index..self.next_note_index.min(self.notes.len()) {
-            let note = &self.notes[idx];
+        let window = self.active_start_index..self.next_note_index.min(self.notes.len());
+        for idx in window.chain(self.early_notes.iter().copied()) {
+            let Some(note) = self.notes.get(idx) else {
+                continue;
+            };
             if note.killed && !note.is_hold_alive() {
                 continue;
             }
@@ -154,7 +162,8 @@ impl Strumline {
 
     pub fn vwoosh_in_notes(&mut self) {
         let start_off = if self.is_downscroll { -200.0 } else { 200.0 };
-        for idx in self.active_start_index..self.next_note_index.min(self.notes.len()) {
+        let window = self.active_start_index..self.next_note_index.min(self.notes.len());
+        for idx in window.chain(self.early_notes.iter().copied()) {
             if let Some(note) = self.notes.get_mut(idx) {
                 if note.killed && !note.is_hold_alive() {
                     continue;
@@ -217,17 +226,29 @@ impl Strumline {
         }
     }
 
+    /// Starts the active window again, empty, at the note `idx`.
+    pub fn restart_window(&mut self, idx: usize) {
+        self.active_start_index = idx;
+        self.next_note_index = idx;
+        self.early_notes.clear();
+    }
+
+    /// A note's hold changed to `length_ms`.
+    pub fn note_hold_length(&mut self, length_ms: f64) {
+        self.early_search.note_hold_length(length_ms);
+    }
+
     fn advance_spawn_window(&mut self, song_pos_ms: f64, start_timestamp_ms: f64) {
-        let hit_window_start = song_pos_ms - self.hit_window_ms.max(HIT_WINDOW_MS);
+        let hit_window_ms = self.hit_window_ms.max(HIT_WINDOW_MS);
+        let hit_window_start = song_pos_ms - hit_window_ms;
         let render_dist = self.render_distance_ms();
-        let render_window_start = match &self.scroll_velocity {
-            Some(sv) => sv
-                .visible_horizon_ms(song_pos_ms, render_dist)
-                .max(song_pos_ms + render_dist),
-            None => song_pos_ms.max(self.visual_song_position) + render_dist,
+        let render_window_start = if self.scroll_velocity.is_some() {
+            song_pos_ms + render_dist.max(hit_window_ms)
+        } else {
+            song_pos_ms.max(self.visual_song_position) + render_dist
         };
         while self.next_note_index < self.notes.len() {
-            let note = &self.notes[self.next_note_index];
+            let note = &mut self.notes[self.next_note_index];
             if note.data.time_ms < start_timestamp_ms || note.data.time_ms < hit_window_start {
                 self.next_note_index += 1;
                 continue;
@@ -235,11 +256,13 @@ impl Strumline {
             if note.data.time_ms > render_window_start {
                 break;
             }
-            if !note.killed {
+            // One announcement per note, early or not.
+            if !std::mem::take(&mut note.announced_early) && !note.killed {
                 self.pending_incoming_notes.push(self.next_note_index);
             }
             self.next_note_index += 1;
         }
+        self.update_early_notes(song_pos_ms, render_window_start);
     }
 
     fn retire_offscreen_notes(&mut self, song_pos_ms: f64) {
@@ -250,21 +273,15 @@ impl Strumline {
         let downscroll = self.is_downscroll;
 
         for idx in self.active_start_index..self.next_note_index.min(self.notes.len()) {
-            let dist_ms = {
-                let note = &self.notes[idx];
-                match &self.scroll_velocity {
-                    Some(sv) => sv.distance_ms(vis_pos, note.data.time_ms),
-                    None => note.data.time_ms - vis_pos,
-                }
+            let note = &self.notes[idx];
+            // Only a judged note leaves by scrolling away, so only its distance matters.
+            let offscreen = !note.killed && (note.handled_miss || note.has_been_hit) && {
+                let dist_ms = self.scroll_distance_ms(note.data.time_ms, vis_pos);
+                let y = rec_y + (dist_ms * rate) as f32 + note.y_offset;
+                if downscroll { y < -450.0 } else { y > 450.0 }
             };
             let note = &mut self.notes[idx];
-            if !note.killed && (note.handled_miss || note.has_been_hit) {
-                let y = rec_y + (dist_ms * rate) as f32 + note.y_offset;
-                let offscreen = if downscroll { y < -450.0 } else { y > 450.0 };
-                if offscreen {
-                    note.killed = true;
-                }
-            }
+            note.killed |= offscreen;
             if note.is_hold_note() && !note.hold_killed && note.hold_dropped {
                 // Script windows widen the tail release window by osu!lazer's leniency.
                 let tail_grace = (self.hit_window_ms * LAZER_TAIL_RELEASE_LENIENCE)

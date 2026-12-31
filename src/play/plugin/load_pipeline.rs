@@ -88,6 +88,9 @@ pub(crate) struct PlayLoadPipeline {
     pipeline_wait_s: f32,
 }
 
+/// Stage props that may be loading at the same time.
+const MAX_LOADING_PROPS: usize = 3;
+
 /// Longest the loading screen waits for shader pipelines after its hold.
 const MAX_PIPELINE_WAIT_S: f32 = 3.0;
 
@@ -186,8 +189,14 @@ pub(crate) fn step_play_load_pipeline(
         }
         PlayLoadStep::WaitStageProp => {
             let frac = stage_progress_fraction(pipeline);
-            if step_assets_ready(scripts, loading_screen, frac.0, frac.1) {
-                pipeline.step = PlayLoadStep::StageNextProp;
+            let loading = assets_loading(scripts, loading_screen, frac.0, frac.1);
+            if loading == 0 && pipeline.pending_props.is_empty() {
+                // All of them are ready: spawns the stage.
+                load_next_stage_prop_step(commands, scripts, pipeline);
+            } else {
+                for _ in 0..props_to_start(loading, pipeline.pending_props.len()) {
+                    load_next_stage_prop_step(commands, scripts, pipeline);
+                }
             }
         }
         PlayLoadStep::CharactersBegin => {
@@ -199,7 +208,7 @@ pub(crate) fn step_play_load_pipeline(
         PlayLoadStep::WaitCharacter => {
             let frac = character_progress_fraction(pipeline);
             if step_assets_ready(scripts, loading_screen, frac.0, frac.1) {
-                pipeline.step = PlayLoadStep::CharacterNext;
+                load_next_character_step(commands, state, scripts, hud_texts, pipeline);
             }
         }
         PlayLoadStep::Audio => {
@@ -299,9 +308,26 @@ fn step_assets_ready(
     min_frac: f32,
     max_frac: f32,
 ) -> bool {
+    assets_loading(scripts, loading_screen, min_frac, max_frac) == 0
+}
+
+/// How many stage props to start now, with `loading` assets on their way and `pending` props left.
+/// A few at once, so that one is read while others are decoded and a low frame rate does not add
+/// a frame of waiting to each; not all, because every decoded picture is in memory until uploaded.
+pub(crate) fn props_to_start(loading: usize, pending: usize) -> usize {
+    MAX_LOADING_PROPS.saturating_sub(loading).min(pending)
+}
+
+/// Assets of the current step that have not loaded yet. Moves the progress bar.
+fn assets_loading(
+    scripts: &mut ScriptTickParams,
+    loading_screen: &mut LoadingScreenState,
+    min_frac: f32,
+    max_frac: f32,
+) -> usize {
     let Some(tr) = scripts.preload.as_deref_mut() else {
         loading_screen.set_progress(max_frac);
-        return true;
+        return 0;
     };
     let progress = tr.poll(&scripts.asset_server, false);
     let local = if progress.total_assets == 0 {
@@ -310,7 +336,7 @@ fn step_assets_ready(
         (progress.loaded_assets as f32 / progress.total_assets as f32).clamp(0.0, 1.0)
     };
     loading_screen.set_progress(min_frac + (max_frac - min_frac) * local);
-    progress.loaded_assets >= progress.total_assets
+    progress.total_assets.saturating_sub(progress.loaded_assets)
 }
 
 fn stage_progress_fraction(pipeline: &PlayLoadPipeline) -> (f32, f32) {

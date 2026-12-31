@@ -1,3 +1,4 @@
+mod early_notes;
 pub mod receptor;
 pub mod strumline;
 pub mod strumline_window;

@@ -60,6 +60,7 @@ pub(super) fn setup_soundtray(
         Camera {
             order: SOUNDTRAY_CAMERA_ORDER,
             clear_color: ClearColorConfig::None,
+            is_active: state.is_visible(),
             ..default()
         },
         Msaa::Off,
@@ -218,6 +219,7 @@ pub(super) fn handle_soundtray_input(
 pub(super) fn update_soundtray(
     time: Res<Time>,
     mut state: ResMut<SoundTrayState>,
+    mut camera_query: Query<&mut Camera, With<SoundTrayOverlayCamera>>,
     mut root_query: Query<(&mut Transform, &mut Visibility), With<SoundTrayRoot>>,
     mut bg_query: Query<&mut Sprite, With<SoundTrayBg>>,
     mut backing_query: Query<&mut Sprite, (With<SoundTrayBackingBar>, Without<SoundTrayBg>)>,
@@ -231,6 +233,19 @@ pub(super) fn update_soundtray(
     >,
 ) {
     state.advance(time.delta_secs());
+
+    let visible = state.is_visible();
+    let mut was_visible = true;
+    for mut camera in &mut camera_query {
+        was_visible = camera.is_active;
+        if camera.is_active != visible {
+            camera.is_active = visible;
+        }
+    }
+    // Hidden and already laid out as hidden: nothing to update.
+    if !visible && !was_visible {
+        return;
+    }
 
     let world_y = flx_y_to_world_y(state.current_y);
     let root_vis = if state.is_visible() {

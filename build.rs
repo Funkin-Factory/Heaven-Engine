@@ -18,6 +18,16 @@ fn main() {
     println!("cargo:rerun-if-env-changed=HEAVEN_BUILD_ID");
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
 
+    // The game's systems, scripts included, run on the main thread. Windows gives it 1 MiB of stack
+    // unless the executable asks for more; Linux and macOS give 8.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let flag = match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
+            Ok("msvc") => "/STACK:8388608",
+            _ => "-Wl,--stack,8388608",
+        };
+        println!("cargo:rustc-link-arg-bins={flag}");
+    }
+
     let id = match std::env::var("HEAVEN_BUILD_ID") {
         Ok(id) if !id.trim().is_empty() => id.trim().to_string(),
         _ => {

@@ -322,3 +322,85 @@ fn vrr_replaces_the_fps_option_only_with_a_known_screen() {
     prefs.vsync_mode = VSyncMode::On;
     assert_eq!(preferred_cap(&prefs, screen), None);
 }
+
+// ---- schedules -------------------------------------------------------------------------
+
+#[test]
+fn the_systems_of_a_frame_share_one_thread() {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    use std::thread::ThreadId;
+
+    use bevy::prelude::*;
+
+    #[derive(Resource, Default)]
+    struct Threads(Mutex<HashSet<ThreadId>>);
+
+    fn note_thread(threads: Res<Threads>) {
+        // Long enough for another worker to take the next system, were there any.
+        std::thread::sleep(Duration::from_micros(200));
+        let mut threads = threads.0.lock().expect("lock");
+        threads.insert(std::thread::current().id());
+    }
+
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        crate::utils::serial_schedules::SerialSchedulesPlugin,
+    ))
+    .init_resource::<Threads>();
+    for _ in 0..16 {
+        app.add_systems(First, note_thread)
+            .add_systems(PreUpdate, note_thread)
+            .add_systems(Update, note_thread)
+            .add_systems(PostUpdate, note_thread)
+            .add_systems(Last, note_thread);
+    }
+    app.update();
+    let threads = app.world().resource::<Threads>().0.lock().expect("lock");
+    assert_eq!(*threads, HashSet::from([std::thread::current().id()]));
+}
+
+// ---- frame report ----------------------------------------------------------------------
+
+#[test]
+fn frame_report_window_is_two_song_times() {
+    use crate::utils::frame_report::parse_window;
+
+    let default = parse_window(None);
+    assert!(default.0 < default.1);
+    assert_eq!(parse_window(Some("5000..20000")), (5000.0, 20000.0));
+    assert_eq!(parse_window(Some(" -500 .. 1.5 ")), (-500.0, 1.5));
+    for bad in [
+        "", "5000", "5000..", "20..10", "10..10", "a..b", "0..inf", "NaN..1",
+    ] {
+        assert_eq!(parse_window(Some(bad)), default, "{bad}");
+    }
+}
+
+#[test]
+fn frame_report_reads_the_slowest_frames() {
+    use crate::utils::frame_report::FrameStats;
+
+    // 990 frames of 1 ms, 9 of 10 ms and one of 100 ms, in no order.
+    let mut frames = vec![1.0; 990];
+    frames.splice(100..100, [10.0; 9]);
+    frames.insert(500, 100.0);
+    let stats = FrameStats::from_frames(&frames);
+    let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-6, "{a} is not {b}: {stats:?}");
+    assert_eq!(stats.frames, 1000);
+    close(stats.seconds, 1.18);
+    close(stats.fps_mean, 1000.0 / 1.18);
+    close(stats.fps_median, 1000.0);
+    // The 10 slowest take 190 ms; the slowest one alone, 100.
+    close(stats.fps_low_1, 10_000.0 / 190.0);
+    close(stats.fps_low_01, 10.0);
+    close(stats.p99_ms, 1.0);
+    close(stats.p999_ms, 10.0);
+    close(stats.max_ms, 100.0);
+    assert_eq!((stats.over_16_67_ms, stats.over_33_33_ms), (1, 1));
+    // Frames without a duration do not count.
+    let with_gaps = [0.0, f32::NAN, 2.0, f32::INFINITY];
+    assert_eq!(FrameStats::from_frames(&with_gaps).frames, 1);
+    assert_eq!(FrameStats::from_frames(&[]), FrameStats::default());
+}

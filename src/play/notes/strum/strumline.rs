@@ -11,6 +11,7 @@ use crate::utils::constants::{
     PIXELS_PER_MS, SCREEN_HEIGHT, STRUMLINE_SIZE, STRUMLINE_X_OFFSET, STRUMLINE_Y_OFFSET,
 };
 
+use super::early_notes::EarlySearch;
 use super::receptor::{NoteVibrationStatus, NoteVibrationsState, ReceptorAnimState, ReceptorState};
 pub use super::strumline_window::VwooshTween;
 use crate::play::notes::data::{
@@ -121,8 +122,13 @@ pub struct Strumline {
     pub max_visible_notes: Option<usize>,
     pub note_style: NoteStyle,
     pub notes: Vec<NoteSprite>,
+    /// The active window, `active_start_index..next_note_index`: the notes near the song position
+    /// in time. They are the ones judged, whatever the scroll velocity does to them.
     pub active_start_index: usize,
     pub next_note_index: usize,
+    /// Notes after the active window that the scroll velocity already brings into view (a stop, a
+    /// turn, a jump). In order, updated every frame.
+    pub early_notes: Vec<usize>,
     pub held_keys: [Vec<KeyCode>; KEY_COUNT],
     pub active_holds: [Option<ActiveHold>; KEY_COUNT],
     pub receptors: [ReceptorState; KEY_COUNT],
@@ -136,6 +142,28 @@ pub struct Strumline {
     pub pending_char_events: Vec<CharNoteSignal>,
     pub pending_incoming_notes: Vec<usize>,
     pub vwoosh_tweens: Vec<VwooshTween>,
+    /// A modchart draws the notes along its own path, or the HUD is moved, turned or zoomed out:
+    /// notes further than usual from the receptors may be in view.
+    pub moved_view: bool,
+    pub(super) early_search: EarlySearch,
+}
+
+/// Notes to draw on a strumline: the active window and the ones in view before it reaches them.
+#[derive(Debug, Clone)]
+pub struct DrawnNotes<'a> {
+    window: Range<usize>,
+    early: &'a [usize],
+}
+
+impl DrawnNotes<'_> {
+    pub fn contains(&self, idx: usize) -> bool {
+        self.window.contains(&idx) || self.early.binary_search(&idx).is_ok()
+    }
+
+    /// Their indices, in order.
+    pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.window.clone().chain(self.early.iter().copied())
+    }
 }
 
 impl Strumline {
@@ -162,6 +190,7 @@ impl Strumline {
             notes: Vec::new(),
             active_start_index: 0,
             next_note_index: 0,
+            early_notes: Vec::new(),
             held_keys: Default::default(),
             active_holds: [None; KEY_COUNT],
             receptors: [
@@ -180,25 +209,40 @@ impl Strumline {
             pending_char_events: Vec::new(),
             pending_incoming_notes: Vec::new(),
             vwoosh_tweens: Vec::new(),
+            moved_view: false,
+            early_search: EarlySearch::default(),
         }
     }
 
-    /// Indices of the notes to draw: the active ones, cut so that at most `max_visible_notes`
-    /// of them still have something to show. The ones left out are the furthest from the
-    /// receptors; they are drawn as nearer notes go away, and are judged as usual meanwhile.
-    pub fn drawn_range(&self) -> Range<usize> {
+    /// The notes to draw, cut so that at most `max_visible_notes` of them still have something to
+    /// show. The ones left out are the furthest from the receptors in time; they are drawn as
+    /// nearer notes go away, and are judged as usual meanwhile.
+    pub fn drawn_notes(&self) -> DrawnNotes<'_> {
         let end = self.next_note_index.min(self.notes.len());
-        let start = self.active_start_index.min(end);
-        let Some(max) = self.max_visible_notes.filter(|&max| end - start > max) else {
-            return start..end;
+        let window = self.active_start_index.min(end)..end;
+        let early = &self.early_notes[..];
+        let all = DrawnNotes { window, early };
+        let Some(max) = self
+            .max_visible_notes
+            .filter(|&max| all.window.len() + early.len() > max)
+        else {
+            return all;
         };
-        let last_drawn = self.notes[start..end]
+        let last_drawn = all
             .iter()
-            .enumerate()
-            .filter(|(_, note)| note.is_head_alive() || note.is_hold_alive())
-            .nth(max.saturating_sub(1))
-            .map(|(offset, _)| start + offset);
-        start..last_drawn.map_or(end, |idx| idx + 1)
+            .filter(|&idx| self.notes.get(idx).is_some_and(NoteSprite::is_drawable))
+            .nth(max.saturating_sub(1));
+        match last_drawn {
+            None => all,
+            Some(last) if last < end => DrawnNotes {
+                window: all.window.start..last + 1,
+                early: &[],
+            },
+            Some(last) => DrawnNotes {
+                window: all.window,
+                early: &early[..early.partition_point(|&idx| idx <= last)],
+            },
+        }
     }
 
     pub fn render_distance_ms(&self) -> f64 {
@@ -276,21 +320,27 @@ impl Strumline {
         PIXELS_PER_MS * self.scroll_speed * dir
     }
 
-    pub fn note_y_at(&self, lane: usize, note_time_ms: f64, song_pos_ms: f64) -> f32 {
-        let distance_ms = match &self.scroll_velocity {
-            Some(sv) => sv.distance_ms(song_pos_ms, note_time_ms),
-            None => note_time_ms - song_pos_ms,
+    /// Scroll distance in ms from the receptors to `time_ms`, positive while it is ahead.
+    pub fn scroll_distance_ms(&self, time_ms: f64, song_pos_ms: f64) -> f64 {
+        let Some(sv) = &self.scroll_velocity else {
+            return time_ms - song_pos_ms;
         };
+        let origin = self
+            .early_search
+            .origin_at(sv, song_pos_ms)
+            .unwrap_or_else(|| sv.scroll_position_at(song_pos_ms));
+        sv.scroll_position_at(time_ms) - origin
+    }
+
+    pub fn note_y_at(&self, lane: usize, note_time_ms: f64, song_pos_ms: f64) -> f32 {
+        let distance_ms = self.scroll_distance_ms(note_time_ms, song_pos_ms);
         self.lane_y(lane) + (distance_ms * self.scroll_rate()) as f32
     }
 
     /// Scroll distance of a note from the receptors in pixels (positive before it is hit),
     /// following the scroll velocity timeline.
     pub fn scroll_distance_px(&self, note_time_ms: f64, song_pos_ms: f64) -> f32 {
-        let distance_ms = match &self.scroll_velocity {
-            Some(sv) => sv.distance_ms(song_pos_ms, note_time_ms),
-            None => note_time_ms - song_pos_ms,
-        };
+        let distance_ms = self.scroll_distance_ms(note_time_ms, song_pos_ms);
         (distance_ms * PIXELS_PER_MS * self.scroll_speed) as f32
     }
 
@@ -312,8 +362,8 @@ impl Strumline {
 
     pub fn clean(&mut self) {
         self.notes.clear();
-        self.active_start_index = 0;
-        self.next_note_index = 0;
+        self.early_search.forget_notes();
+        self.restart_window(0);
         self.held_keys = Default::default();
         self.active_holds = [None; KEY_COUNT];
         self.ghost_tap_timer = 0.0;
@@ -347,7 +397,7 @@ impl Strumline {
             .iter()
             .position(|n| !n.killed)
             .unwrap_or(self.notes.len());
-        self.next_note_index = self.active_start_index;
+        self.restart_window(self.active_start_index);
         self.active_holds = [None; KEY_COUNT];
         self.lag_state = ScrollLagState::default();
         for dir in NoteDirection::ALL {
@@ -372,6 +422,7 @@ impl Strumline {
                 note.killed = false;
                 note.desaturated = false;
                 note.script_alpha = 1.0;
+                note.announced_early = false;
                 note.hold_hit = false;
                 note.hold_dropped = false;
                 note.hold_handled_miss = false;
@@ -384,7 +435,7 @@ impl Strumline {
             .iter()
             .position(|n| !n.killed)
             .unwrap_or(self.notes.len());
-        self.next_note_index = self.active_start_index;
+        self.restart_window(self.active_start_index);
         self.active_holds = [None; KEY_COUNT];
         self.pending_incoming_notes.clear();
         self.lag_state = ScrollLagState::default();
@@ -474,13 +525,17 @@ impl Strumline {
     }
 
     pub fn has_notes_on_screen(&self) -> bool {
-        self.active_slice()
-            .iter()
-            .any(|n| !n.killed && !n.has_been_hit)
+        self.notes_in_play().any(|n| !n.killed && !n.has_been_hit)
     }
 
     pub fn may_ghost_tap(&self) -> bool {
         self.ghost_tap_enabled
+    }
+
+    /// Notes in the active window or already in view.
+    pub fn notes_in_play(&self) -> impl Iterator<Item = &NoteSprite> + '_ {
+        let early = self.early_notes.iter().filter_map(|&i| self.notes.get(i));
+        self.active_slice().iter().chain(early)
     }
 
     pub fn active_slice(&self) -> &[NoteSprite] {

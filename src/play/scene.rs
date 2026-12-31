@@ -765,6 +765,12 @@ impl PlayState {
         }
 
         let next_pos = self.conductor.song_position_ms;
+        let moved_view = self.modchart.is_active()
+            || self.camera.hud_zoom < 0.99
+            || self.camera.hud_offset != [0.0; 2]
+            || self.camera.hud_angle_deg != 0.0;
+        self.player_strumline.moved_view = moved_view;
+        self.opponent_strumline.moved_view = moved_view;
         self.player_strumline
             .update_notes(elapsed_s, next_pos, self.start_timestamp_ms);
         self.opponent_strumline

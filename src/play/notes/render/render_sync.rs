@@ -1,7 +1,5 @@
-use std::f32::consts::FRAC_PI_2;
-use std::ops::Range;
-
 use bevy::prelude::*;
+use std::f32::consts::FRAC_PI_2;
 
 use crate::animations::AnimationController;
 use crate::play::scene::PlayState;
@@ -339,7 +337,7 @@ fn sync_note_pool(
 ) -> usize {
     scratch.free_entities.clear();
     scratch.assigned_indices.clear();
-    let Range { start, end } = strum.drawn_range();
+    let drawn = strum.drawn_notes();
     let vis_pos = strum.visual_song_position;
 
     for (entity, mut vis, mut sprite, mut transform, mut visibility) in notes.iter_mut() {
@@ -347,7 +345,8 @@ fn sync_note_pool(
             continue;
         }
         let valid = vis.assigned_idx.and_then(|idx| {
-            (idx >= start && idx < end)
+            drawn
+                .contains(idx)
                 .then(|| strum.notes.get(idx).map(|n| (idx, n)))
                 .flatten()
                 .filter(|(_, n)| n.data.id == vis.assigned_id && n.is_head_alive())
@@ -378,8 +377,10 @@ fn sync_note_pool(
 
     scratch.assigned_indices.sort_unstable();
     let mut missing = 0;
-    for idx in start..end {
-        let note = &strum.notes[idx];
+    for (idx, note) in drawn
+        .iter()
+        .filter_map(|idx| Some((idx, strum.notes.get(idx)?)))
+    {
         if !note.is_head_alive() || scratch.assigned_indices.binary_search(&idx).is_ok() {
             continue;
         }

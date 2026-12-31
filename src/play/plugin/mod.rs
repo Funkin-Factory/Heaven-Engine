@@ -5,6 +5,8 @@ mod hud_audio;
 #[cfg(test)]
 pub(crate) use hud_audio::{BOTPLAY_TEXT, botplay_text_layout};
 pub(crate) use hud_audio::{TaggedScriptSound, script_sound_active};
+#[cfg(test)]
+pub(crate) use load_pipeline::props_to_start;
 mod input;
 mod load_failure;
 mod load_pipeline;
@@ -30,7 +32,8 @@ use crate::input::{Controls, CursorState, PreciseInputManager};
 use crate::mods::{ModRegistry, ModStore};
 use crate::scripting::{ScriptCommand, ScriptHost};
 use crate::ui::script_errors::{
-    ScriptErrorOverlay, spawn_script_error_overlay, update_script_error_overlay,
+    ScriptErrorOverlay, rest_script_error_camera, spawn_script_error_overlay,
+    update_script_error_overlay,
 };
 
 use super::camera::hud::sync_hud_camera;
@@ -307,6 +310,10 @@ impl Plugin for PlayPlugin {
                 },
             ))
             .add_systems(Startup, (spawn_script_error_overlay, setup_play_scene))
+            .add_systems(
+                PostUpdate,
+                rest_script_error_camera.before(bevy::ui::UiSystems::Prepare),
+            )
             // Every scene: missing files are shown in the menus too (after controller injection so
             // Backspace dismissal intercepts controller Back presses as well).
             .add_systems(

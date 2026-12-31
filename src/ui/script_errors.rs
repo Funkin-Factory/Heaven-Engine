@@ -98,6 +98,7 @@ pub(crate) fn spawn_script_error_overlay(
             Camera {
                 order: SCRIPT_ERROR_CAMERA_ORDER,
                 clear_color: ClearColorConfig::None,
+                is_active: false,
                 ..default()
             },
             Msaa::Off,
@@ -186,6 +187,22 @@ pub(crate) fn script_error_panel_top(overlay_bottom_px: f32) -> f32 {
 const SCRIPT_ERROR_CORNER_PX: f32 = 16.0;
 /// Gap between the performance overlay and the panel, in overlay pixels.
 const SCRIPT_ERROR_OVERLAY_GAP_PX: f32 = 8.0;
+
+/// Rests the camera while none of the panels it draws is open: this one and the frame-rate notice
+/// (`ui::fps_warning`).
+pub(crate) fn rest_script_error_camera(
+    mut cameras: Query<(Entity, &mut Camera), With<ScriptErrorCamera>>,
+    panels: Query<(&Node, &UiTargetCamera)>,
+) {
+    for (entity, mut camera) in &mut cameras {
+        let open = panels
+            .iter()
+            .any(|(node, target)| target.entity() == entity && node.display != Display::None);
+        if camera.is_active != open {
+            camera.is_active = open;
+        }
+    }
+}
 
 /// Runs in every scene, in `PreUpdate` right after input: the keys it uses (Backspace, Shift+S)
 /// are cleared from `ButtonInput` so menus do not also go back. Gameplay reads raw key events,

@@ -368,3 +368,71 @@ fn independent_patches_keep_unrelated_chart_data_in_place() {
     assert_eq!(chart["easy"][0]["t"], 2);
     assert_eq!(chart["hard"].as_array().unwrap().as_ptr(), hard);
 }
+
+#[test]
+fn a_patch_can_escape_names_replace_the_root_and_refuses_bad_indices() {
+    let base = json!({"a/b": 1, "m~n": 2, "~1": 3, "list": [10, 20]});
+    let patch = json!([
+        {"op": "replace", "path": "/a~1b", "value": "slash"},
+        {"op": "replace", "path": "/m~0n", "value": "tilde"},
+        {"op": "remove", "path": "/~01"},
+        {"op": "add", "path": "/list/2", "value": 30},
+    ]);
+    assert_eq!(
+        patched("escapes", &base, &patch),
+        json!({"a/b": "slash", "m~n": "tilde", "list": [10, 20, 30]})
+    );
+    let root = json!([
+        {"op": "replace", "path": "", "value": {"new": [1]}},
+        {"op": "add", "path": "/new/0", "value": 0},
+    ]);
+    assert_eq!(patched("root", &base, &root), json!({"new": [0, 1]}));
+    for (op, path) in [
+        ("add", "/list/3"),
+        ("add", "/list/-1"),
+        ("add", "/list/x"),
+        ("remove", "/list/2"),
+        ("remove", "/list/-"),
+        ("replace", "/list/9"),
+        ("add", "/list/18446744073709551616"),
+    ] {
+        let patch = json!([
+            {"op": "remove", "path": "/m~0n"},
+            {"op": op, "path": path, "value": 0},
+        ]);
+        assert_eq!(patched("indices", &base, &patch), base, "{op} {path}");
+    }
+}
+
+#[test]
+fn mods_patch_in_priority_order_and_edits_show_when_read_again() {
+    let raw = r#"{"steps": []}"#;
+    let game = Game::new("order", &[("game/gameplay/data.json", raw)]);
+    let step = |name: &str| format!(r#"[{{"op": "add", "path": "/steps/-", "value": "{name}"}}]"#);
+    for (name, priority) in [("a_last", 30), ("m_first", 10), ("z_middle", 20)] {
+        let toml = format!("id = \"{name}\"\nname = \"{name}\"\npriority = {priority}\n");
+        game.write(&format!("{name}/mod.toml"), &toml);
+        game.write(&format!("{name}/_merge/{DATA}"), &step(name));
+    }
+    // The `_append` of a mod goes after its own patch, here replacing the field, and before the
+    // patches of the later mods.
+    game.write(
+        &format!("m_first/_append/{DATA}"),
+        r#"{"steps": ["added"]}"#,
+    );
+    let mods = game.mods();
+    let read =
+        || -> Value { serde_json::from_str(&mods.read_data_file(&[DATA]).unwrap().text).unwrap() };
+    let expected = json!({"steps": ["added", "z_middle", "a_last"]});
+    assert_eq!(read(), expected);
+    assert_eq!(
+        read(),
+        expected,
+        "reading does not add to what was read before"
+    );
+
+    game.write(&format!("z_middle/_merge/{DATA}"), &step("edited"));
+    assert_eq!(read(), json!({"steps": ["added", "edited", "a_last"]}));
+    let on_disk = fs::read_to_string(game.root.join("game").join(DATA)).unwrap();
+    assert_eq!(on_disk, raw, "the game's file is never written");
+}

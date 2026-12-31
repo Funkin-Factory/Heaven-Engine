@@ -40,6 +40,7 @@ fn mutate_strumline_note(
     let Some(note) = strum.notes.iter_mut().find(|n| n.data.id == id) else {
         return false;
     };
+    let mut longest_hold_ms = 0.0;
     if let Some(t) = time_ms {
         note.data.time_ms = t;
     }
@@ -53,6 +54,7 @@ fn mutate_strumline_note(
         let clamped = len.max(0.0);
         note.data.sustain_length_ms = clamped;
         note.hold_remaining_ms = note.hold_remaining_ms.min(clamped);
+        longest_hold_ms = clamped;
     }
     if let Some(k) = kind {
         note.data.kind = (!k.trim().is_empty()).then(|| k.to_string());
@@ -63,12 +65,15 @@ fn mutate_strumline_note(
     if let Some(a) = alpha {
         note.script_alpha = a.clamp(0.0, 1.0);
     }
+    strum.note_hold_length(longest_hold_ms);
     if time_ms.is_some() {
         strum
             .notes
             .sort_by(|a, b| a.data.time_ms.total_cmp(&b.data.time_ms));
-        strum.active_start_index = 0;
-        strum.next_note_index = 0;
+        for note in &mut strum.notes {
+            note.announced_early = false;
+        }
+        strum.restart_window(0);
     }
     true
 }

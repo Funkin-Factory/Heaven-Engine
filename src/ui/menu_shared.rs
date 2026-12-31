@@ -11,6 +11,8 @@ use crate::animations::{
     AnimationController, BaseAnimationData, SparrowAtlas, add_sparrow_animations,
 };
 use crate::mods::ModRegistry;
+use crate::play::scene::PlayState;
+use crate::play::types::PlayPhase;
 use crate::utils::conductor::{Conductor, ConductorUpdate, SongTimeChange};
 use crate::utils::constants::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
@@ -669,23 +671,30 @@ pub(crate) fn left_play_scene(previous: Option<ActiveScene>, current: ActiveScen
     previous == Some(ActiveScene::Play) && current != ActiveScene::Play
 }
 
-/// Drops Bevy's glyph atlases when leaving PlayState.
+/// Drops Bevy's glyph atlases when leaving PlayState and when another song starts loading in it
+/// (Story Mode, the editor), where the fonts are loaded again and get atlases of their own.
 ///
 /// `FontAtlasSet` keeps one 512x512 RGBA atlas (1 MiB, CPU copy kept so glyphs can be added)
 /// per font, size and style for the whole session, so the sizes and glyphs a song or mod drew
 /// (lyrics, script text, mod fonts) stayed in memory in the menus. Every `TextLayout` is
 /// marked changed so the text still on screen is laid out and rasterized again this frame
 /// instead of pointing at the dropped atlases.
-pub(crate) fn clear_glyph_atlases_on_play_exit(
+pub(crate) fn clear_unused_glyph_atlases(
     app_scene: Res<AppScene>,
+    play: Option<Res<PlayState>>,
     mut previous: Local<Option<ActiveScene>>,
+    mut was_loading: Local<bool>,
     font_atlases: Option<ResMut<bevy::text::FontAtlasSet>>,
     mut layouts: Query<&mut TextLayout>,
 ) {
     let current = app_scene.current;
     let leaving = left_play_scene(*previous, current);
+    let loading =
+        current == ActiveScene::Play && play.is_some_and(|play| play.phase == PlayPhase::Loading);
+    let next_song = loading && !*was_loading && *previous == Some(ActiveScene::Play);
     *previous = Some(current);
-    if !leaving {
+    *was_loading = loading;
+    if !leaving && !next_song {
         return;
     }
     let Some(mut font_atlases) = font_atlases else {
@@ -705,7 +714,7 @@ impl Plugin for MenuSharedPlugin {
                 (
                     tick_menu_shared_system,
                     crate::ui::freeplay_preview::tick_freeplay_preview_system,
-                    clear_glyph_atlases_on_play_exit,
+                    clear_unused_glyph_atlases,
                     // Menu sprite effects work in every scene; tweens move sprites before the
                     // screens place them.
                     (

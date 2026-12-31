@@ -1,3 +1,5 @@
+use crate::play::scene::PlayState;
+use crate::play::types::{PlayPhase, PlayStateParams};
 use crate::ui::menu_shared::*;
 
 #[test]
@@ -54,10 +56,24 @@ fn glyph_atlases_are_dropped_and_text_relaid_out_when_leaving_play() {
     );
     world.insert_resource(atlases);
     let text = world.spawn(TextLayout::default()).id();
-    let system = world.register_system(clear_glyph_atlases_on_play_exit);
+    let system = world.register_system(clear_unused_glyph_atlases);
 
     // Frames inside PlayState keep the atlases.
     world.run_system(system).expect("system runs");
+    world.run_system(system).expect("system runs");
+    assert_eq!(world.resource::<FontAtlasSet>().len(), 1);
+
+    // The next song starts to load without going through a menu.
+    let mut play = PlayState::new(PlayStateParams::default());
+    play.phase = PlayPhase::Playing;
+    world.insert_resource(play);
+    world.run_system(system).expect("system runs");
+    assert_eq!(world.resource::<FontAtlasSet>().len(), 1);
+    world.resource_mut::<PlayState>().enter_loading_phase();
+    world.run_system(system).expect("system runs");
+    assert!(world.resource::<FontAtlasSet>().is_empty());
+    // Once: the texts drawn while it loads keep theirs.
+    world.resource_mut::<FontAtlasSet>().insert(key, Vec::new());
     world.run_system(system).expect("system runs");
     assert_eq!(world.resource::<FontAtlasSet>().len(), 1);
 

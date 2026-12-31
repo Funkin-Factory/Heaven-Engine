@@ -122,3 +122,31 @@ fn failed_song_stem_does_not_stall_audio_mix() {
     assert!(player.prepare_mix_if_ready(&mut commands, &server, &sources, &mut synced));
     assert!(player.is_ready());
 }
+
+#[test]
+fn a_few_stage_props_load_at_once_and_every_one_gets_its_turn() {
+    use crate::play::plugin::props_to_start;
+
+    // However slowly they finish, some are always on their way, never more than at the start.
+    let most = props_to_start(0, usize::MAX);
+    assert!((2..=4).contains(&most));
+    for finished_per_frame in 1..=most {
+        let (mut pending, mut loading, mut frames) = (20, 0, 0);
+        while pending + loading > 0 {
+            let started = props_to_start(loading, pending);
+            pending -= started;
+            loading += started;
+            assert!(loading > 0 && loading <= most);
+            loading = loading.saturating_sub(finished_per_frame);
+            frames += 1;
+        }
+        assert!(frames <= 21);
+    }
+    assert_eq!(props_to_start(most, 5), 0);
+    assert_eq!(
+        props_to_start(most + 10, 5),
+        0,
+        "one prop can have many sheets"
+    );
+    assert_eq!(props_to_start(0, 0), 0);
+}

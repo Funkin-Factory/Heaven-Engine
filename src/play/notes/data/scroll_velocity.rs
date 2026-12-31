@@ -2,8 +2,10 @@ use crate::play::types::SongEventData;
 use crate::utils::conductor::Conductor;
 use crate::utils::easing::EaseKind;
 
-const INTEGRATE_SLICES: usize = 64;
-const NORMAL_VELOCITY_RANGE: f64 = 0.0001;
+/// Parts an eased ramp is integrated in, once, when the timeline is built.
+const RAMP_PARTS: usize = 32;
+/// Midpoint samples per part, and for the rest of a part cut short by the time asked for.
+const PART_SLICES: usize = 2;
 
 #[derive(Debug, Clone)]
 pub struct ScrollVelocitySegment {
@@ -20,6 +22,111 @@ pub struct ScrollVelocitySegment {
 pub struct ScrollVelocityTimeline {
     pub segments: Vec<ScrollVelocitySegment>,
     raw_starts: Vec<f64>,
+    /// Distance scrolled from the start of a ramp to the start of each of its [`RAMP_PARTS`]
+    /// parts and to its end, for every ramp one after another.
+    ramp_sums: Vec<f64>,
+    /// Where each segment's sums start in `ramp_sums`.
+    ramp_starts: Vec<Option<usize>>,
+    spans: SpanIndex,
+}
+
+/// Part of the timeline and the scroll positions it goes through.
+#[derive(Debug, Clone, Copy)]
+struct Span {
+    from_ms: f64,
+    to_ms: f64,
+    min: f64,
+    max: f64,
+    /// Set when the span is a straight line.
+    line: Option<Line>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Line {
+    /// A time of the line and the position there.
+    at_ms: f64,
+    position: f64,
+    velocity: f64,
+}
+
+impl Line {
+    fn position_at(self, time_ms: f64) -> f64 {
+        // A stopped line must not multiply by the infinite end of the timeline.
+        if self.velocity == 0.0 {
+            self.position
+        } else {
+            self.position + self.velocity * (time_ms - self.at_ms)
+        }
+    }
+
+    fn time_at(self, position: f64) -> f64 {
+        self.at_ms + (position - self.position) / self.velocity
+    }
+}
+
+/// Finds the parts of the timeline that scroll through a range of positions. With stops, turns
+/// and jumps those are separate stretches of time, some of them minutes away. A binary tree of
+/// position bounds skips the rest, so a lookup costs what it finds, not what the chart lasts.
+#[derive(Debug, Clone, Default)]
+struct SpanIndex {
+    /// In time order. The last one never ends.
+    spans: Vec<Span>,
+    /// `[min, max]` per node, the root at 1 and the leaves from `tree.len() / 2` on.
+    tree: Vec<[f64; 2]>,
+}
+
+impl SpanIndex {
+    fn new(spans: Vec<Span>) -> Self {
+        let leaves = spans.len().next_power_of_two();
+        let mut tree = vec![[f64::INFINITY, f64::NEG_INFINITY]; leaves * 2];
+        for (leaf, span) in tree[leaves..].iter_mut().zip(&spans) {
+            *leaf = [span.min, span.max];
+        }
+        for node in (1..leaves).rev() {
+            let [a, b] = [tree[node * 2], tree[node * 2 + 1]];
+            tree[node] = [a[0].min(b[0]), a[1].max(b[1])];
+        }
+        Self { spans, tree }
+    }
+
+    fn collect(&self, after_ms: f64, lo: f64, hi: f64, out: &mut Vec<(f64, f64)>) {
+        let first = self.spans.partition_point(|s| s.to_ms < after_ms);
+        if first < self.spans.len() {
+            self.visit(1, 0, self.tree.len() / 2, first, (lo, hi), out);
+        }
+    }
+
+    /// Visits `node`, which covers `count` leaves from `start`, skipping spans before `first`.
+    fn visit(
+        &self,
+        node: usize,
+        start: usize,
+        count: usize,
+        first: usize,
+        (lo, hi): (f64, f64),
+        out: &mut Vec<(f64, f64)>,
+    ) {
+        let [min, max] = self.tree[node];
+        if start + count <= first || max < lo || min > hi {
+            return;
+        }
+        if count > 1 {
+            let half = count / 2;
+            self.visit(node * 2, start, half, first, (lo, hi), out);
+            self.visit(node * 2 + 1, start + half, half, first, (lo, hi), out);
+            return;
+        }
+        let Some(span) = self.spans.get(start) else {
+            return;
+        };
+        let (mut from_ms, mut to_ms) = (span.from_ms, span.to_ms);
+        if let Some(line) = span.line.filter(|l| l.velocity != 0.0) {
+            let [a, b] = [lo, hi].map(|p| line.time_at(p));
+            from_ms = from_ms.max(a.min(b));
+            to_ms = to_ms.min(a.max(b));
+        }
+        out.push((from_ms, to_ms));
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -70,6 +177,9 @@ impl ScrollVelocityTimeline {
                 jump_ms: 0.0,
             }],
             raw_starts: vec![0.0],
+            ramp_sums: Vec::new(),
+            ramp_starts: vec![None],
+            spans: SpanIndex::default(),
         };
 
         for event in sv_events {
@@ -102,11 +212,9 @@ impl ScrollVelocityTimeline {
                 0.0
             };
 
-            let prev = &timeline.segments[timeline.segments.len() - 1];
-            let prev_start = timeline.raw_starts[timeline.raw_starts.len() - 1];
-            let next_start = prev_start + integrate(prev, prev.time_ms, time_ms) + jump_ms;
+            let next_start = timeline.position_in(timeline.segments.len() - 1, time_ms) + jump_ms;
 
-            timeline.segments.push(ScrollVelocitySegment {
+            timeline.push_segment(ScrollVelocitySegment {
                 time_ms,
                 from,
                 to: velocity,
@@ -121,7 +229,131 @@ impl ScrollVelocityTimeline {
         if timeline.segments.len() <= 1 {
             return None;
         }
+        timeline.spans = SpanIndex::new(timeline.build_spans());
         Some(timeline)
+    }
+
+    /// Adds a segment and integrates its ramp.
+    fn push_segment(&mut self, segment: ScrollVelocitySegment) {
+        self.ramp_starts.push(None);
+        if segment.ease.is_some() && segment.duration_ms > 0.0 {
+            if let Some(start) = self.ramp_starts.last_mut() {
+                *start = Some(self.ramp_sums.len());
+            }
+            let part_ms = segment.duration_ms / RAMP_PARTS as f64;
+            let mut sum = 0.0;
+            self.ramp_sums.push(sum);
+            for part in 0..RAMP_PARTS {
+                let from_ms = segment.time_ms + part_ms * part as f64;
+                sum += integrate(&segment, from_ms, from_ms + part_ms);
+                self.ramp_sums.push(sum);
+            }
+        }
+        self.segments.push(segment);
+    }
+
+    /// Scroll position at `time_ms`, which must not be before segment `idx`.
+    fn position_in(&self, idx: usize, time_ms: f64) -> f64 {
+        let seg = &self.segments[idx];
+        let start = self.raw_starts[idx];
+        let elapsed_ms = (time_ms - seg.time_ms).max(0.0);
+        let Some(sums) =
+            self.ramp_starts[idx].map(|from| &self.ramp_sums[from..=from + RAMP_PARTS])
+        else {
+            return start + seg.to * elapsed_ms;
+        };
+        if elapsed_ms >= seg.duration_ms {
+            return start + sums[RAMP_PARTS] + seg.to * (elapsed_ms - seg.duration_ms);
+        }
+        let part_ms = seg.duration_ms / RAMP_PARTS as f64;
+        let part = ((elapsed_ms / part_ms) as usize).min(RAMP_PARTS - 1);
+        let from_ms = seg.time_ms + part_ms * part as f64;
+        start + sums[part] + integrate(seg, from_ms, time_ms)
+    }
+
+    /// Cuts the timeline into spans: the straight parts, the parts of the ramps, and the jumps,
+    /// which take no time but are crossed by the holds that contain them.
+    fn build_spans(&self) -> Vec<Span> {
+        let straight = |from_ms: f64, to_ms: f64, line: Line| {
+            let [a, b] = [from_ms, to_ms].map(|t| line.position_at(t));
+            Span {
+                from_ms,
+                to_ms,
+                min: a.min(b),
+                max: a.max(b),
+                line: Some(line),
+            }
+        };
+        let mut spans = Vec::with_capacity(self.segments.len() * 2 + self.ramp_sums.len());
+        // Before the song starts notes scroll at 1x.
+        let before = Line {
+            at_ms: 0.0,
+            position: 0.0,
+            velocity: 1.0,
+        };
+        spans.push(straight(f64::NEG_INFINITY, 0.0, before));
+        for (idx, seg) in self.segments.iter().enumerate() {
+            let next = self.segments.get(idx + 1);
+            let end_ms = next.map_or(f64::INFINITY, |n| n.time_ms);
+            let mut line_from_ms = seg.time_ms;
+            if self.ramp_starts[idx].is_some() {
+                let part_ms = seg.duration_ms / RAMP_PARTS as f64;
+                let ramp_end_ms = (seg.time_ms + seg.duration_ms).min(end_ms);
+                for part in 0..RAMP_PARTS {
+                    let from_ms = seg.time_ms + part_ms * part as f64;
+                    if from_ms >= ramp_end_ms {
+                        break;
+                    }
+                    let to_ms = (from_ms + part_ms).min(ramp_end_ms);
+                    let [a, b] = [from_ms, to_ms].map(|t| self.position_in(idx, t));
+                    // The velocity can turn inside a part: leave room for the most it can move.
+                    let fastest = (0..=PART_SLICES * 2)
+                        .map(|i| {
+                            let share = i as f64 / (PART_SLICES * 2) as f64;
+                            velocity_of(seg, from_ms + (to_ms - from_ms) * share).abs()
+                        })
+                        .fold(0.0, f64::max);
+                    let room = fastest * (to_ms - from_ms);
+                    spans.push(Span {
+                        from_ms,
+                        to_ms,
+                        min: a.min(b) - room,
+                        max: a.max(b) + room,
+                        line: None,
+                    });
+                }
+                line_from_ms = ramp_end_ms;
+            }
+            if line_from_ms < end_ms {
+                let line = Line {
+                    at_ms: line_from_ms,
+                    position: self.position_in(idx, line_from_ms),
+                    velocity: seg.to,
+                };
+                spans.push(straight(line_from_ms, end_ms, line));
+            }
+            if let Some(next) = next
+                && next.jump_ms != 0.0
+            {
+                let landing = self.raw_starts[idx + 1];
+                let takeoff = landing - next.jump_ms;
+                spans.push(Span {
+                    from_ms: next.time_ms,
+                    to_ms: next.time_ms,
+                    min: landing.min(takeoff),
+                    max: landing.max(takeoff),
+                    line: None,
+                });
+            }
+        }
+        spans
+    }
+
+    /// Adds to `out`, in time order, the stretches of time from `after_ms` on whose scroll
+    /// position is between `lo` and `hi`. They can be somewhat longer than needed where the
+    /// velocity is eased, never shorter.
+    pub fn spans_between(&self, after_ms: f64, lo: f64, hi: f64, out: &mut Vec<(f64, f64)>) {
+        self.spans.collect(after_ms, lo, hi, out);
     }
 
     pub fn has_events(&self) -> bool {
@@ -145,9 +377,7 @@ impl ScrollVelocityTimeline {
         if time_ms < 0.0 || self.segments.is_empty() {
             return time_ms;
         }
-        let idx = self.segment_index_at(time_ms);
-        let seg = &self.segments[idx];
-        self.raw_starts[idx] + integrate(seg, seg.time_ms, time_ms)
+        self.position_in(self.segment_index_at(time_ms), time_ms)
     }
 
     /// Scroll distance in equivalent `ms` between `song_time_ms` and `target_time_ms` (`P(target) - P(song)`).
@@ -158,45 +388,6 @@ impl ScrollVelocityTimeline {
     /// Backwards-compatible alias for [`Self::scroll_position_at`].
     pub fn visual_time(&self, time_ms: f64) -> f64 {
         self.scroll_position_at(time_ms)
-    }
-
-    /// Returns a conservative future timestamp horizon up to which notes could already be on-screen
-    /// despite slow (`< 1x`), frozen (`0x`), negative (`< 0x`), or teleporting SV segments.
-    pub fn visible_horizon_ms(&self, song_time_ms: f64, render_distance_ms: f64) -> f64 {
-        let cur_pos = self.scroll_position_at(song_time_ms);
-        let reach = render_distance_ms.abs().max(1.0) * 1.35;
-        let mut horizon = song_time_ms + reach;
-
-        let start_idx = self.segment_index_at(song_time_ms.max(0.0));
-        for idx in start_idx..self.segments.len() {
-            let seg = &self.segments[idx];
-            if let Some(next_seg) = self.segments.get(idx + 1) {
-                let p_a = self.scroll_position_at(seg.time_ms);
-                let p_b = self.scroll_position_at(next_seg.time_ms);
-                let lo = p_a.min(p_b);
-                let hi = p_a.max(p_b);
-                if lo <= cur_pos + reach && hi >= cur_pos - reach {
-                    horizon = horizon.max(next_seg.time_ms);
-                }
-            } else {
-                let ramp_end = (seg.time_ms + seg.duration_ms).max(song_time_ms);
-                horizon = horizon.max(ramp_end);
-                let p_ramp = self.scroll_position_at(ramp_end);
-                let v_end = seg.to;
-                if v_end.abs() > NORMAL_VELOCITY_RANGE {
-                    let rem = if v_end > 0.0 {
-                        (cur_pos + reach - p_ramp).max(0.0)
-                    } else {
-                        (p_ramp - (cur_pos - reach)).max(0.0)
-                    };
-                    let extra = (rem / v_end.abs()).min(render_distance_ms.abs() * 10.0);
-                    horizon = horizon.max(ramp_end + extra);
-                } else {
-                    horizon = horizon.max(ramp_end + reach * 4.0);
-                }
-            }
-        }
-        horizon
     }
 
     fn segment_index_at(&self, time_ms: f64) -> usize {
@@ -227,23 +418,10 @@ fn velocity_of(seg: &ScrollVelocitySegment, time_ms: f64) -> f64 {
     seg.from + (seg.to - seg.from) * ease.eval((time_ms - seg.time_ms) / seg.duration_ms)
 }
 
-fn integrate(seg: &ScrollVelocitySegment, from: f64, to: f64) -> f64 {
-    if to <= from {
-        return 0.0;
-    }
-    if seg.ease.is_none() || seg.duration_ms <= 0.0 {
-        return seg.to * (to - from);
-    }
-    let ease_end = to.min(seg.time_ms + seg.duration_ms);
-    let mut total = 0.0;
-    if ease_end > from {
-        let slice = (ease_end - from) / INTEGRATE_SLICES as f64;
-        for i in 0..INTEGRATE_SLICES {
-            total += velocity_of(seg, from + slice * (i as f64 + 0.5)) * slice;
-        }
-    }
-    if to > ease_end {
-        total += seg.to * (to - ease_end.max(from));
-    }
-    total
+/// Distance scrolled between two times of a ramp.
+fn integrate(seg: &ScrollVelocitySegment, from_ms: f64, to_ms: f64) -> f64 {
+    let slice_ms = (to_ms - from_ms) / PART_SLICES as f64;
+    (0..PART_SLICES)
+        .map(|i| velocity_of(seg, from_ms + slice_ms * (i as f64 + 0.5)) * slice_ms)
+        .sum()
 }

@@ -8,7 +8,7 @@ use super::super::super::scene::PlayState;
 use super::super::super::types::PlayPhase;
 
 fn push_active_strum_notes(out: &mut Vec<ScriptNoteSnapshot>, strum: &Strumline, is_player: bool) {
-    for note in strum.active_slice() {
+    for note in strum.notes_in_play() {
         if note.killed && !note.is_hold_alive() {
             continue;
         }

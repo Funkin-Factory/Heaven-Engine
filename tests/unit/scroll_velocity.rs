@@ -92,7 +92,9 @@ fn vslice_eased_scroll_velocity_and_horizon_work() {
 
     assert!((p_sv.velocity_at(1250.0) - 0.5).abs() < 1e-6);
     assert!((p_sv.scroll_position_at(1500.0) - 1250.0).abs() < 1e-3);
-    // Frozen from 1500 to 3000 -> stays at 1250.0, so horizon from t=900 extends past 3000ms.
+    // Frozen from 1500 to 3000 -> stays at 1250.0, so what is in view at t=900 extends past 3000ms.
     assert!((p_sv.scroll_position_at(2900.0) - 1250.0).abs() < 1e-3);
-    assert!(p_sv.visible_horizon_ms(900.0, 1000.0) >= 3000.0);
+    let mut spans = Vec::new();
+    p_sv.spans_between(900.0, 900.0 - 1000.0, 900.0 + 1000.0, &mut spans);
+    assert!(spans.iter().any(|&(_, to_ms)| to_ms >= 3000.0));
 }

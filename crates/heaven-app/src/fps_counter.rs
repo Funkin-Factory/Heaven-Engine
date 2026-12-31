@@ -236,6 +236,7 @@ fn format_lua_gc_bytes(bytes: Option<u64>) -> String {
 fn sync_debug_display_config(
     config: Res<DebugDisplayConfig>,
     metrics: Res<DebugDisplayMetrics>,
+    mut camera_q: Query<&mut Camera, With<FpsOverlayCamera>>,
     mut root_q: Query<(&mut Visibility, &mut BackgroundColor), With<FpsOverlayRoot>>,
     mut lines_q: Query<(&PerfOverlayLine, &mut Node), Without<FpsOverlayRoot>>,
     mut applied: Local<Option<(DebugDisplayConfig, bool)>>,
@@ -246,6 +247,9 @@ fn sync_debug_display_config(
         return;
     }
     *applied = Some(key);
+    for mut camera in &mut camera_q {
+        camera.is_active = config.mode != DebugDisplayMode::Off;
+    }
     let bg_alpha = config.bg_opacity.clamp(0.0, 1.0);
     let root_vis = match config.mode {
         DebugDisplayMode::Off => Visibility::Hidden,

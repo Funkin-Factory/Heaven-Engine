@@ -170,7 +170,7 @@ fn on_beat(e) {
 
 ## 7. Notas, Strumlines, Modcharts y Scroll Velocity (SV)
 
-- **Notas activas:** `notes()`, `add_note(ms, dir, len_ms, kind[, params])`, `kill_note(id)`, `set_note(id, map)` (campos `time`, `dir`, `len`, `kind`, `scoreable`, `alpha`; `notes()` devuelve el `alpha` y los `params` de cada nota).
+- **Notas activas:** `notes()`, `add_note(ms, dir, len_ms, kind[, params])`, `kill_note(id)`, `set_note(id, map)` (campos `time`, `dir`, `len`, `kind`, `scoreable`, `alpha`; `notes()` devuelve el `alpha` y los `params` de cada nota). `notes()` incluye las notas cercanas en el tiempo y, con scroll velocity, las posteriores que ya se ven; `on_note_incoming` se ejecuta una vez por nota, cuando entra en esa lista.
 - **Strumlines y modcharts:** `lane_pos(lane, x, y)`, `lane_home(lane)` (`[x, y]` centro del receptor antes de los offsets de `lane_pos`, en píxeles desde el centro de la pantalla: x 0 es el medio, no 640), `strum_anim(lane, state)`, `splash(lane)`, `strum_style(side, scale, spacing)`, `set_strum_alpha(side, alpha)`, `receptor_visible(lane, visible)` (solo el receptor: `lane_alpha`, `strum_visible` y `set_strum_alpha` ocultan también las notas del carril), `vwoosh(side, in)`, `strum_bop(side, amount[, every_beats, duration_beats, ease])`, `holds_behind(side, behind)`.
 - **Noteskins:** `noteskin(side)`, `set_noteskin(side, id)`, `popup_skin()`, `set_popup_skin(id)`, `preload_noteskin(id | [ids])`.
 - **Velocidad de scroll variable (SV):** `scroll_vel([side])`, `set_scroll_vel(v[, side])`, `add_scroll_vel(ms, v[, opts])`, `tween_scroll_vel(v, s[, ease, side])`, `set_scroll_velocities(list[, side])`, `scroll_teleport(d[, ms, side])`, `scroll_pos([ms, side])`, `clear_scroll_vel([side])`.

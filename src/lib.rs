@@ -42,6 +42,7 @@ use ui::{
     MenuSharedPlugin, QuickPanelPlugin, SoundTrayPlugin, TitlePlugin,
 };
 use utils::alphabet::AlphabetPlugin;
+use utils::frame_report::FrameReportPlugin;
 use utils::mem_report::MemReportPlugin;
 use utils::pipeline_report::{PipelineReportPlugin, PipelineWarmupPlugin};
 
@@ -207,9 +208,19 @@ fn start_game(mut flags: LaunchFlags) {
                             enabled: background_cap,
                         },
                     ),
-                    (MemReportPlugin, PipelineReportPlugin, PipelineWarmupPlugin),
+                    (
+                        MemReportPlugin,
+                        FrameReportPlugin,
+                        utils::serial_schedules::SerialSchedulesPlugin,
+                        PipelineReportPlugin,
+                        PipelineWarmupPlugin,
+                    ),
                     LoadingScreenPlugin,
-                    SoundTrayPlugin,
+                    (
+                        SoundTrayPlugin,
+                        core::render::shared_output::SharedOutputPlugin,
+                        core::render::sprite_trim::SpriteTrimPlugin,
+                    ),
                     (
                         ui::screenshot::ScreenshotKeyPlugin,
                         ui::fullscreen::FullscreenKeyPlugin,

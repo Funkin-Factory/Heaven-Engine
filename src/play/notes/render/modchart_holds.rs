@@ -288,7 +288,8 @@ pub fn sync_modchart_holds(
             };
             let style = &assets.style;
             let vis_pos = strum.visual_song_position;
-            for note in strum.notes.get(strum.drawn_range()).unwrap_or_default() {
+            let drawn = strum.drawn_notes();
+            for note in drawn.iter().filter_map(|idx| strum.notes.get(idx)) {
                 let Some((head_px, tail_px)) = hold_span_px(note, strum, vis_pos) else {
                     continue;
                 };

@@ -201,3 +201,72 @@ versioned stems):
 | Heaviest week (`stress`) private heap | ≤ 180 MB | **108.3 MiB** (**104.9 MiB** BC3) |
 | 10 menu → song → menu cycles | No growth / leaks | **0 entity/asset leaks**, flat after warm-up |
 | CPU at configured framerate cap (145 FPS) | ≤ 100 % (1 core) | **63.8 %** (`bopeebo`), **66.0 %** (`stress`) |
+
+## 4. Frame time (2026-12-30)
+
+Same `ci-release` profile before (`7a488ab` plus the frame report) and after, measured with
+`scripts/bench.py` on a Ryzen 7 5700X, GTX 1050 Ti, Linux, Vulkan, 1280x720, botplay. Median of 3
+runs in alternating order; frame times come from the game itself. CPU is % of one core.
+
+Without a frame-rate cap (song time 5-65 s for `tremendous` and `stress`, 5-20 s for the others):
+
+| Song | FPS | 1% low | p99 ms | CPU % | Entities |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `everybodyisworthless` (SV) | 202 -> 940 | 168 -> 318 | 5.69 -> 2.30 | 167 -> 176 | 3173 -> 988 |
+| `tremendous` (SV) | 306 -> 689 | 241 -> 276 | 3.93 -> 2.89 | 230 -> 142 | 14217 -> 1214 |
+| `nacreous-snowmelt` (SV) | 428 -> 712 | 300 -> 280 | 3.07 -> 2.74 | 249 -> 141 | 7341 -> 1115 |
+| `bopeebo` | 632 -> 1014 | 275 -> 331 | 3.06 -> 2.19 | 270 -> 177 | same |
+| `phantom-train-journey` | 627 -> 1003 | 163 -> 322 | 5.72 -> 2.79 | 290 -> 199 | same |
+| `blazin` | 549 -> 727 | 250 -> 284 | 3.50 -> 3.12 | 256 -> 146 | same |
+| `stress` | 434 -> 604 | 226 -> 267 | 3.71 -> 3.05 | 200 -> 120 | same |
+| `obliterated` | 321 -> 346 | 182 -> 202 | 4.90 -> 4.33 | 165 -> 88 | same |
+| `spaghetti-lua` (10 cameras) | 252 -> 291 | 151 -> 172 | 5.91 -> 5.21 | 179 -> 119 | same |
+
+All of them now wait for the GPU (92-99 % busy). In `nacreous-snowmelt` it had time to spare before,
+which is why its uncapped 1% low is a little lower; the capped runs below do not show it.
+
+With a cap (one run each, 5-20 s): the average is the cap in every case, what changes is how even the
+frames are.
+
+| Song, cap | 1% low | p99 ms | CPU % |
+| :--- | ---: | ---: | ---: |
+| `tremendous`, 60 | 54.6 -> 60.0 | 18.04 -> 16.67 | 53 -> 21 |
+| `tremendous`, 144 | 127.5 -> 143.4 | 7.63 -> 6.95 | 118 -> 42 |
+| `tremendous`, 240 | 199.2 -> 237.8 | 4.82 -> 4.18 | 191 -> 67 |
+| `stress`, 60 | 55.9 -> 60.0 | 17.66 -> 16.67 | 35 -> 19 |
+| `stress`, 144 | 132.5 -> 144.0 | 7.35 -> 6.95 | 77 -> 39 |
+| `stress`, 240 | 213.0 -> 238.8 | 4.52 -> 4.17 | 125 -> 62 |
+
+At 1920x1080 without a cap (3-11 s): `stress` 193 -> 277 FPS (4 runs), `tremendous` 244 -> 336 and
+`bopeebo` 269 -> 438 (one run each).
+
+Loading at 60 FPS: `stress` 1.53 -> 0.93 s, `tremendous` 1.32 -> 1.04 s (SSD, files cached by the
+system; no hard disk was available to measure one).
+
+Cost: about 25 MiB more shared memory of the graphics driver, which came with running the systems in
+series (private memory is the same), and about 15 MiB more at the peak of a load with three props at
+once. Video memory does not change.
+
+What each change gave, measured one after another:
+
+| Change | Effect |
+| :--- | :--- |
+| Notes in play by time and view (`early_notes`) with a single copy to the window and resting cameras | `tremendous` 293 -> 671 FPS, `bopeebo` 572 -> 755 |
+| Meshes without the empty cells (`sprite_trim`) | `stress` 504 -> 572 FPS, transparent pass 1.34 -> 1.13 ms |
+| Systems in series (`serial_schedules`) | `bopeebo` 769 -> 1020 FPS, CPU of `stress` 252 -> 117 % |
+| Three stage props at once | Stage step of `stress` at 60 FPS 0.73 -> 0.18 s |
+
+Measured and left out:
+
+- A cache of resolved mod paths: a load makes about 2400 `stat` calls, 5 ms in all.
+- Rewriting the JSON Patch code: it already undoes failed patches without copying the document and
+  parses the file once for all mods.
+- Splitting or merging systems by hand: no engine function takes more than about 1 % of the CPU.
+- Compressing the trimmed meshes as Bevy does its quad: Bevy 0.20.1 then draws them in the wrong
+  place.
+
+Still open. With the GPU as the limit, what is left is mostly the transparent pass: 2.5 ms in
+`obliterated`, which draws the area of the screen 10 times per frame, 1.7 ms in `spaghetti-lua` (12.6
+times) and 1.2 ms in `stress` (6.3 times). Drawing the opaque parts of large pictures front to back
+could save part of it (not tried). `spaghetti-lua` also spends 0.53 ms on copies to the window, against
+0.07 ms in the others.

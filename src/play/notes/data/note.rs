@@ -46,6 +46,9 @@ pub struct NoteSprite {
     /// `set_note(id, #{alpha})`: script opacity of the note and its hold (0..1).
     pub script_alpha: f32,
     pub y_offset: f32,
+    /// `on_note_incoming` ran for it before the spawn window reached it, because the scroll
+    /// velocity shows it early.
+    pub announced_early: bool,
     pub hold_hit: bool,
     pub hold_dropped: bool,
     pub hold_handled_miss: bool,
@@ -70,6 +73,7 @@ impl NoteSprite {
             alpha: 1.0,
             script_alpha: 1.0,
             y_offset: 0.0,
+            announced_early: false,
             hold_hit: false,
             hold_dropped: false,
             hold_handled_miss: false,
@@ -88,6 +92,11 @@ impl NoteSprite {
 
     pub fn is_hold_alive(&self) -> bool {
         self.is_hold_note() && !self.hold_killed
+    }
+
+    /// Its head or its hold can still be drawn.
+    pub fn is_drawable(&self) -> bool {
+        self.is_head_alive() || self.is_hold_alive()
     }
 }
 
