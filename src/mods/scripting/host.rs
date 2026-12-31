@@ -403,9 +403,7 @@ impl ScriptHost {
 
     /// Returns `true` if any active tweens, timers, or `Update` hook listeners need per-frame work.
     pub fn has_frame_update_work(&self) -> bool {
-        !self.tweens.is_empty()
-            || !self.timers.is_empty()
-            || self.has_hook_listeners(&HookKind::Update)
+        self.has_timers_or_tweens() || self.has_hook_listeners(&HookKind::Update)
     }
 
     pub fn script_ids(&self) -> Vec<&str> {
@@ -511,6 +509,21 @@ impl ScriptHost {
                     )
             )
         });
+    }
+
+    /// Screen objects disappear on navigation. A tween must not follow a reused ID.
+    /// Timers belong to the global script and may span several screens.
+    pub(crate) fn cancel_menu_stage_tweens(&mut self) {
+        self.tweens.retain(|t| {
+            !matches!(
+                t.target,
+                TweenTarget::Prop(_) | TweenTarget::Text(_) | TweenTarget::Sound(_)
+            )
+        });
+    }
+
+    pub(crate) fn has_timers_or_tweens(&self) -> bool {
+        !self.timers.is_empty() || !self.tweens.is_empty()
     }
 
     pub fn tick_timers_and_tweens(&mut self, dt_s: f64, ctx: &mut ScriptContext) {

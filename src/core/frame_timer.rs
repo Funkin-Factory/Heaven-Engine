@@ -3,7 +3,7 @@
 //! computer at its limit and an outside FPS cap look alike from the frame rate alone.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::Instant;
 
 use bevy::prelude::*;
@@ -121,11 +121,29 @@ fn end_wait(timer: Res<FrameTimer>, mut start: ResMut<WaitStart>) {
     timer.add_wait(start.0.take());
 }
 
+/// Completion crosses from the wgpu callback to the render thread.
+#[derive(Default)]
+pub(crate) struct Mapping(AtomicU8);
+
+impl Mapping {
+    pub(crate) fn finish(&self, success: bool) {
+        self.0.store(if success { 1 } else { 2 }, Ordering::Release);
+    }
+
+    pub(crate) fn take(&self) -> Option<bool> {
+        match self.0.swap(0, Ordering::Acquire) {
+            0 => None,
+            1 => Some(true),
+            _ => Some(false),
+        }
+    }
+}
+
 struct Queries {
     set: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     readback: wgpu::Buffer,
-    mapped: Arc<AtomicBool>,
+    mapping: Arc<Mapping>,
 }
 
 #[derive(Default, PartialEq)]
@@ -176,7 +194,7 @@ fn create_queries(device: &wgpu::Device) -> Option<Queries> {
             "frame_timer_readback",
             BufferUsages::COPY_DST | BufferUsages::MAP_READ,
         ),
-        mapped: Arc::default(),
+        mapping: Arc::default(),
     })
 }
 
@@ -191,8 +209,15 @@ fn begin_frame(
 ) {
     let query = &mut *query;
     if let (Stage::Reading, Some(queries)) = (&query.stage, &query.queries) {
-        if !queries.mapped.swap(false, Ordering::Acquire) {
-            return;
+        match queries.mapping.take() {
+            None => return,
+            Some(false) => {
+                // A failed map has no range to unmap. Recreate the buffers on demand.
+                query.queries = None;
+                query.stage = Stage::Idle;
+                return;
+            }
+            Some(true) => {}
         }
         let nanos = queries
             .readback
@@ -244,15 +269,12 @@ fn read_back(mut query: ResMut<FrameQuery>) {
         return;
     }
     if let Some(queries) = &query.queries {
-        let mapped = queries.mapped.clone();
+        let mapping = queries.mapping.clone();
         queries
             .readback
             .slice(..)
             .map_async(wgpu::MapMode::Read, move |result| {
-                // On an error the timer stays waiting: no measurements, which readers allow for.
-                if result.is_ok() {
-                    mapped.store(true, Ordering::Release);
-                }
+                mapping.finish(result.is_ok())
             });
         query.stage = Stage::Reading;
     }

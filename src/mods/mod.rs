@@ -3,6 +3,8 @@
 
 pub mod android_storage;
 mod json_patch;
+#[cfg(test)]
+pub(crate) use json_patch::apply as apply_json_patch;
 pub mod loader;
 pub mod manifest;
 pub mod mod_list;

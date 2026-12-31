@@ -452,7 +452,7 @@ end
             story_changed: false,
             dt_s: 1.0 / 60.0,
             results: None,
-            stage: &ScriptStateSnapshot::default(),
+            stage: ScriptStateSnapshot::default(),
         };
         let cmds = run_menu_hooks(&mut host, &mods, &mut store, &look, frame);
         assert!(
@@ -489,7 +489,7 @@ end
             story_changed: true,
             dt_s: 1.0 / 60.0,
             results: None,
-            stage: &ScriptStateSnapshot::default(),
+            stage: ScriptStateSnapshot::default(),
         };
         for cmd in run_menu_hooks(&mut host, &mods, &mut store, &look, frame) {
             look.apply(&cmd);
@@ -536,7 +536,7 @@ fn menu_image_paths_must_stay_inside_the_asset_tree() {
         story_changed: false,
         dt_s: 0.0,
         results: None,
-        stage: &ScriptStateSnapshot::default(),
+        stage: ScriptStateSnapshot::default(),
     };
     let cmds = run_menu_hooks(
         &mut host,

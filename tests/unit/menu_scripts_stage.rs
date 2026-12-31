@@ -395,3 +395,143 @@ fn a_blended_prop_belongs_to_the_camera_that_draws_it() {
     vis.overlay = true;
     assert_eq!(PropCamera::of(&vis, Some(&hud(true))), PropCamera::Overlay);
 }
+
+#[test]
+fn a_title_popup_owns_accept_and_back_until_released() {
+    use crate::ui::menu_shared::{AppScene, MenuSharedState};
+    use crate::ui::title::{TitleState, tick_title_system};
+    use bevy::app::AppExit;
+    for key in [KeyCode::Escape, KeyCode::Enter] {
+        let mut app = menu_app(vec![]);
+        app.init_resource::<crate::utils::alphabet::AlphabetFontCache>()
+            .init_resource::<MenuScriptLook>()
+            .init_resource::<AppScene>()
+            .init_resource::<MenuSharedState>()
+            .insert_resource(TitleState {
+                active: true,
+                started_intro: true,
+                ..default()
+            })
+            .add_systems(Update, tick_title_system);
+        for enabled in [false, true] {
+            app.world_mut()
+                .resource_mut::<MenuScriptLook>()
+                .apply(&ScriptCommand::SetMenuInput(enabled));
+            let mut keys = ButtonInput::default();
+            keys.press(key);
+            app.insert_resource(keys);
+            app.update();
+            assert_eq!(
+                !app.world().resource::<Messages<AppExit>>().is_empty(),
+                enabled && key == KeyCode::Escape
+            );
+            assert_eq!(
+                app.world().resource::<TitleState>().skipped_intro,
+                enabled && key == KeyCode::Enter
+            );
+            assert!(
+                app.world()
+                    .resource::<ButtonInput<KeyCode>>()
+                    .just_pressed(key)
+            );
+        }
+    }
+}
+
+#[test]
+fn global_timers_survive_navigation_but_screen_tweens_stop() {
+    use crate::ui::main_menu::MainMenuState;
+    use crate::ui::menu_scripts::{
+        MenuScriptRuntime, close_menu_script_screen, tick_menu_scripts_system,
+    };
+    use crate::ui::menu_shared::{ActiveScene, AppScene, MenuSharedState};
+    let mut host = ScriptHost::with_default_backends();
+    host.load_source(
+        "lua",
+        ScriptSource::inline(
+            "screen",
+            "screen",
+            r##"
+        function on_state_change_end(e)
+            if e.state == "title" then
+                after(0.05, "short")
+                after(0.3, "global_timer")
+                spawn_hud_text("hint", "Test", 50, 50, 45, 28, "#FFFFFF", "center")
+                tween("txt:hint", "alpha", 0, 0.5, "linear", "late")
+            end
+        end
+        function short() set_window_title("ready") end
+        function global_timer() set_window_title("global") end
+        function late() set_window_title("stale") end
+    "##,
+        ),
+    )
+    .unwrap();
+    let mut app = menu_app(vec![]);
+    app.insert_resource(MenuScriptRuntime::with_host(host))
+        .init_resource::<AppScene>()
+        .init_resource::<MenuScriptLook>()
+        .init_resource::<MainMenuState>()
+        .init_resource::<MenuSharedState>()
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ))
+        .add_systems(
+            Update,
+            (close_menu_script_screen, tick_menu_scripts_system).chain(),
+        );
+    app.update();
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource::<MenuScriptLook>()
+            .window_title
+            .as_deref(),
+        Some("ready")
+    );
+    assert_eq!(
+        app.world_mut()
+            .resource_mut::<MenuScriptRuntime>()
+            .host_mut()
+            .unwrap()
+            .tweens
+            .len(),
+        1
+    );
+    app.world_mut().resource_mut::<AppScene>().current = ActiveScene::Results;
+    for _ in 0..8 {
+        app.update();
+    }
+    assert_eq!(
+        app.world()
+            .resource::<MenuScriptLook>()
+            .window_title
+            .as_deref(),
+        Some("global")
+    );
+}
+
+#[test]
+fn attract_requires_idle_time_and_only_the_bound_accept_skips() {
+    use crate::input::Action;
+    use crate::ui::attract::AttractState;
+    let mut controls = Controls::default();
+    controls.bind_keys(Action::Accept, vec![KeyCode::KeyQ]);
+    let mut keys = ButtonInput::default();
+    let mut attract = AttractState::default();
+    for _ in 0..374 {
+        assert!(!attract.wait_for_idle(&keys, false, 0.1));
+    }
+    keys.press(KeyCode::Enter);
+    assert!(!AttractState::skip_held(&keys, &controls, false));
+    assert!(!attract.wait_for_idle(&keys, false, 0.1));
+    keys.reset_all();
+    for _ in 0..374 {
+        assert!(!attract.wait_for_idle(&keys, false, 0.1));
+    }
+    assert!(attract.wait_for_idle(&keys, false, 0.1));
+    assert!(!attract.wait_for_idle(&keys, true, 0.1));
+    keys.press(KeyCode::KeyQ);
+    assert!(AttractState::skip_held(&keys, &controls, false));
+    assert!(!AttractState::skip_held(&keys, &controls, true));
+}

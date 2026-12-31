@@ -690,8 +690,10 @@ pub fn tick_title_system(
         return;
     }
 
+    let input_enabled = !look.as_deref().is_some_and(|l| l.is_input_held());
     // Exit on Back, but not on a press meant for the screen that is still fading out.
-    if !shared.scene_changing()
+    if input_enabled
+        && !shared.scene_changing()
         && !crate::ui::script_errors::backspace_swallowed(error_overlay.as_deref())
         && controls.just_pressed(&keys, Action::Back)
     {
@@ -921,7 +923,7 @@ pub fn tick_title_system(
     let pressed_enter = controls.just_pressed(&keys, Action::Accept)
         || keys.just_pressed(KeyCode::Enter)
         || keys.just_pressed(KeyCode::Space);
-    if pressed_enter {
+    if input_enabled && pressed_enter {
         if !title.skipped_intro {
             do_skip_intro(&mut commands, &mut title, &mut shared);
         } else if title.transitioning {
@@ -945,7 +947,7 @@ pub fn tick_title_system(
     }
 
     // Konami-style ringtone easter egg
-    if !title.cheat_active && title.skipped_intro {
+    if input_enabled && !title.cheat_active && title.skipped_intro {
         let dir = if controls.just_pressed(&keys, Action::UiDown)
             || controls.just_pressed(&keys, Action::NoteDown)
         {

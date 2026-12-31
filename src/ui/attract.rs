@@ -1,5 +1,5 @@
 //! Attract videos (V-Slice `AttractState`): after a while on the title screen it plays the next
-//! trailer, until the video ends or the player holds any key.
+//! trailer, until the video ends or the player holds Accept.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -45,7 +45,7 @@ struct NextVideo {
     audio: Mutex<Receiver<Option<Vec<u8>>>>,
 }
 
-/// The ring that fills while a key is held.
+/// The ring that fills while Accept is held.
 struct SkipDial {
     entity: Entity,
     texture: Handle<Image>,
@@ -66,6 +66,33 @@ pub(crate) struct AttractState {
 }
 
 impl AttractState {
+    /// Keyboard activity and script popups restart the full idle delay.
+    pub(crate) fn wait_for_idle(
+        &mut self,
+        keys: &ButtonInput<KeyCode>,
+        blocked: bool,
+        dt: f32,
+    ) -> bool {
+        if blocked
+            || keys.get_pressed().next().is_some()
+            || keys.get_just_released().next().is_some()
+        {
+            self.idle_s = 0.0;
+            self.loading = None;
+            return false;
+        }
+        self.idle_s += dt.min(0.1);
+        self.idle_s >= ATTRACT_DELAY_S
+    }
+
+    pub(crate) fn skip_held(
+        keys: &ButtonInput<KeyCode>,
+        controls: &Controls,
+        blocked: bool,
+    ) -> bool {
+        !blocked && controls.pressed(keys, Action::Accept)
+    }
+
     /// The video covers the title, which waits.
     pub(crate) fn is_playing(&self) -> bool {
         self.video.is_some()
@@ -112,7 +139,7 @@ fn next_video(
     })
 }
 
-/// Hold time after a frame: it fills while a key is down and drains smoothly otherwise.
+/// Hold time after a frame: it fills while Accept is down and drains smoothly otherwise.
 pub(crate) fn step_hold(hold_s: f32, held: bool, dt_s: f32) -> f32 {
     let next = if held {
         hold_s + dt_s
@@ -205,24 +232,22 @@ pub(crate) fn tick_attract_system(
         }
         return;
     }
+    let blocked = look.as_deref().is_some_and(|l| l.is_input_held());
     if attract.video.is_some() {
         play_video(
             time.delta_secs(),
-            &keys,
-            &controls,
+            AttractState::skip_held(&keys, &controls, blocked),
             &mut attract,
             &mut screen,
         );
         return;
     }
-    if !title.active || title.transitioning || title.cheat_active || shared.scene_changing() {
-        attract.idle_s = 0.0;
-        attract.loading = None;
-        return;
-    }
-
-    attract.idle_s += time.delta_secs().min(0.1);
-    if attract.idle_s < ATTRACT_DELAY_S {
+    let busy = blocked
+        || !title.active
+        || title.transitioning
+        || title.cheat_active
+        || shared.scene_changing();
+    if !attract.wait_for_idle(&keys, busy, time.delta_secs()) {
         return;
     }
     let Some(loading) = &attract.loading else {
@@ -275,17 +300,7 @@ pub(crate) fn tick_attract_system(
     }
 }
 
-fn play_video(
-    dt_s: f32,
-    keys: &ButtonInput<KeyCode>,
-    controls: &Controls,
-    attract: &mut AttractState,
-    screen: &mut AttractScreen,
-) {
-    let volume_key = [Action::VolumeMute, Action::VolumeUp, Action::VolumeDown]
-        .into_iter()
-        .any(|action| controls.pressed(keys, action));
-    let held = keys.get_pressed().next().is_some() && !volume_key;
+fn play_video(dt_s: f32, held: bool, attract: &mut AttractState, screen: &mut AttractScreen) {
     attract.hold_s = step_hold(attract.hold_s, held, dt_s);
     let amount = dial_amount(attract.hold_s);
 

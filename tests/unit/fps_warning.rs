@@ -60,16 +60,14 @@ fn a_driver_cap_is_reported_once() {
     let expected = expected_fps(&prefs(VSyncMode::Vrr, 60, false), SCREEN).unwrap();
     // Measured with HYPR-RX Eco on: 138 FPS, one mixed second, then pinned to 60.
     let drop = [138.0, 138.0, 95.0, 60.0, 60.0, 60.8, 60.0];
-    // With the GPU mostly idle, or on a device that cannot measure it.
-    for shares in [CAPPED, (None, 0.85)] {
-        let mut watch = FpsWatch::default();
-        let caps = play(&mut watch, expected, shares, &drop);
-        assert_eq!(caps.len(), 1);
-        let text = fps_warning_text(&caps[0]);
-        assert!(text.starts_with("FPS STUCK AT 60 (expected about 138)"));
-        assert!(text.contains("HYPR-RX Eco"));
-        assert!(play(&mut watch, expected, shares, &[60.0; 20]).is_empty());
-    }
+    let shares = CAPPED;
+    let mut watch = FpsWatch::default();
+    let caps = play(&mut watch, expected, shares, &drop);
+    assert_eq!(caps.len(), 1);
+    let text = fps_warning_text(&caps[0]);
+    assert!(text.starts_with("FPS STUCK AT 60 (expected about 138)"));
+    assert!(text.contains("HYPR-RX Eco"));
+    assert!(play(&mut watch, expected, shares, &[60.0; 20]).is_empty());
 }
 
 #[test]
@@ -85,6 +83,7 @@ fn a_computer_that_cannot_keep_up_gets_no_notice() {
     // Or the processor does: the GPU has time to spare, and nothing waits for the screen.
     let cpu_limit = (Some(0.2), 0.05);
     assert_eq!(caps(VSyncMode::Off, false, cpu_limit, &[60.0; 12]), 0);
+    assert_eq!(caps(VSyncMode::Off, false, (None, 0.85), &[60.0; 12]), 0);
     assert_eq!(caps(VSyncMode::Off, false, (None, 0.05), &[60.0; 12]), 0);
     let uneven = [70.0, 82.0, 64.0, 90.0, 75.0, 68.0];
     assert_eq!(caps(VSyncMode::Off, false, CAPPED, &uneven), 0);
@@ -189,4 +188,16 @@ fn ctrl_d_dismisses_without_playing_a_note() {
     keys.press(KeyCode::KeyD);
     assert!(!take_dismiss_shortcut(&mut keys, true, &mut holding));
     assert!(keys.just_pressed(KeyCode::KeyD));
+}
+
+#[test]
+fn a_failed_gpu_readback_is_distinct_from_a_pending_one() {
+    let mapping = crate::core::frame_timer::Mapping::default();
+    assert_eq!(mapping.take(), None);
+    mapping.finish(false);
+    assert_eq!(mapping.take(), Some(false));
+    assert_eq!(mapping.take(), None);
+    mapping.finish(true);
+    assert_eq!(mapping.take(), Some(true));
+    assert_eq!(mapping.take(), None);
 }

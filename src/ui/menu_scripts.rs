@@ -886,7 +886,7 @@ impl MenuScriptLook {
 }
 
 /// What happened on the menu screens this frame, for [`run_menu_hooks`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub struct MenuFrame<'a> {
     pub state: &'a str,
     /// The screen opened this frame.
@@ -898,7 +898,7 @@ pub struct MenuFrame<'a> {
     pub story_changed: bool,
     pub dt_s: f64,
     /// What scripts have on screen and the keys pressed ([`MenuStage::snapshot`]).
-    pub stage: &'a ScriptStateSnapshot,
+    pub stage: ScriptStateSnapshot,
     /// The results screen's values, while it is open.
     pub results: Option<&'a crate::ui::results::ResultsSummary>,
 }
@@ -923,7 +923,7 @@ pub fn run_menu_hooks(
         ],
         window_title: look.window_title.clone(),
         dt_s: frame.dt_s,
-        ..frame.stage.clone()
+        ..frame.stage
     };
     let mut ctx = host.make_context(snapshot, registry, store);
 
@@ -1221,6 +1221,10 @@ pub(crate) fn close_menu_script_screen(
         return;
     }
     runtime.pending.clear();
+    runtime.stage = ScriptStateSnapshot::empty_placeholder();
+    if let Some(host) = runtime.host_mut() {
+        host.cancel_menu_stage_tweens();
+    }
     look.input_held = false;
     shared.fade_script_gain(1.0, 0.0);
     clear_menu_stage(&mut commands, &props, &texts, &sounds);
@@ -1280,9 +1284,15 @@ pub(crate) fn tick_menu_scripts_system(
     });
     let freeplay_entered = state == "freeplay" && entered;
     let freeplay_closed = prev_state == Some("freeplay") && state != "freeplay";
-    let prev_freeplay = runtime.last_freeplay.clone();
-    let freeplay_changed = freeplay_key.is_some() && prev_freeplay != freeplay_key;
-    runtime.last_freeplay = freeplay_key.clone();
+    let freeplay_changed = freeplay_key.is_some() && runtime.last_freeplay != freeplay_key;
+    let prev_freeplay = if freeplay_closed {
+        runtime.last_freeplay.take()
+    } else {
+        None
+    };
+    if freeplay_changed {
+        runtime.last_freeplay.clone_from(&freeplay_key);
+    }
     let story = (state == "story_menu").then(|| menu.story_selection());
     let story_variation = if state == "story_menu" {
         menu.story_variation()
@@ -1300,7 +1310,6 @@ pub(crate) fn tick_menu_scripts_system(
     runtime.last_story = story_key;
 
     let mut queued = std::mem::take(&mut runtime.pending);
-    runtime.stage = stage.snapshot();
     let runtime = &mut *runtime;
 
     let mut fallback_store = ModStore::default();
@@ -1311,18 +1320,47 @@ pub(crate) fn tick_menu_scripts_system(
     let Some(host) = runtime.host.as_mut() else {
         return;
     };
-    let frame = MenuFrame {
-        state,
-        entered,
-        story,
-        story_variation,
-        story_changed,
-        dt_s: f64::from(time.delta_secs().min(0.1)),
-        stage: &runtime.stage,
-        results: results.as_deref().and_then(|r| r.summary()),
+    // Most global scripts only listen for screen changes. Do not collect every
+    // sprite property or create a script context on frames with nothing to run.
+    let menu_tick = entered
+        || story_changed
+        || host.has_timers_or_tweens()
+        || host.has_hook_listeners(&HookKind::MenuUpdate);
+    // Lua can install a selection hook during the menu hook of this same frame.
+    let selection_tick = freeplay_entered || freeplay_changed || freeplay_closed;
+    let keep_stage = state == "freeplay"
+        && [
+            HookKind::FreeplayConfirm,
+            HookKind::FreeplayLocked,
+            HookKind::FreeplayInstrumentals,
+        ]
+        .iter()
+        .any(|kind| host.has_hook_listeners(kind));
+    if menu_tick || selection_tick || keep_stage {
+        runtime.stage = stage.snapshot();
+    }
+    // Each script context can mutate its snapshot. Move it into the last consumer.
+    let mut take_stage = |keep: bool| {
+        if keep {
+            runtime.stage.clone()
+        } else {
+            std::mem::replace(&mut runtime.stage, ScriptStateSnapshot::empty_placeholder())
+        }
     };
-    queued.append(&mut run_menu_hooks(host, &mods, store_ref, &look, frame));
-    if freeplay_entered || freeplay_changed || freeplay_closed {
+    if menu_tick {
+        let frame = MenuFrame {
+            state,
+            entered,
+            story,
+            story_variation,
+            story_changed,
+            dt_s: f64::from(time.delta_secs().min(0.1)),
+            stage: take_stage(selection_tick || keep_stage),
+            results: results.as_deref().and_then(|r| r.summary()),
+        };
+        queued.append(&mut run_menu_hooks(host, &mods, store_ref, &look, frame));
+    }
+    if selection_tick {
         let snapshot = ScriptStateSnapshot {
             menu_state: state.to_string(),
             watermark_text: [
@@ -1331,7 +1369,7 @@ pub(crate) fn tick_menu_scripts_system(
             ],
             window_title: look.window_title.clone(),
             dt_s: f64::from(time.delta_secs().min(0.1)),
-            ..runtime.stage.clone()
+            ..take_stage(keep_stage)
         };
         let mut ctx = host.make_context(snapshot, &mods, store_ref);
         if freeplay_closed && host.has_hook_listeners(&HookKind::FreeplayClose) {

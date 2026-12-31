@@ -292,3 +292,79 @@ fn songs_stages_and_note_skins_can_be_patched() {
     let skin = NoteStyle::load_in(&mods, "funkin").unwrap();
     assert_eq!(skin.notes_path, "neon.png");
 }
+
+#[test]
+fn rejected_and_read_only_patches_preserve_chart_bytes() {
+    let raw = "{ \"z\": [1, 2], \"a\": 1 }\n";
+    let game = Game::new("unchanged", &[("game/gameplay/data.json", raw)]);
+    for patch in [
+        json!([]),
+        json!(42),
+        json!(null),
+        json!([{"op":"replace","path":"/a","value":2},{"path":"/z"}]),
+        json!([{"op":"test","path":"/a","value":1}]),
+        json!([{"op":"move","from":"/a","path":"$.missing[*]"}]),
+        json!([{"op":"test","path":"$.missing[*]","value":2},{"op":"remove","path":"/a"}]),
+        json!([{"op":"test","path":"/a"},{"op":"remove","path":"/a"}]),
+        json!([{"op":"move","from":"/z","path":"/z/0"}]),
+    ] {
+        game.write("skin/_merge/gameplay/data.json", &patch.to_string());
+        assert_eq!(
+            game.mods().read_data_file(&[DATA]).unwrap().text,
+            raw,
+            "{patch}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_patch_undoes_root_array_and_wildcard_edits_in_reverse_order() {
+    let base = json!({"rows":[{"a":[1,2]},{"a":[3]}],"name":"old"});
+    let patches = json!([
+        [{"op":"replace","path":"/name","value":"kept"}],
+        [],
+        [{"op":"add","path":"/rows/0/a/-","value":9},
+         {"op":"move","from":"/rows/1","path":"/rows/0"},
+         {"op":"copy","from":"/rows/1","path":"/name"},
+         {"op":"remove","path":"$.rows[*].a[*]"},
+         {"op":"replace","path":"","value":{"new":1}},
+         {"op":"remove","path":"/missing"}],
+        [{"op":"remove","path":"/name"},{"path":"/invalid"}],
+        [{"op":"move","from":"/name","path":"/rows/42"}],
+        [{"op":"test","path":"$.absent[*]","value":2,"inverse":true},
+         {"op":"add","path":"/ok","value":true}]
+    ]);
+    let mut expected = base.clone();
+    expected["name"] = json!("kept");
+    expected["ok"] = json!(true);
+    assert_eq!(patched("undo", &base, &patches), expected);
+}
+
+#[test]
+fn wildcard_edits_are_atomic_and_insert_at_original_indices() {
+    let base = json!({"rows":[{},{"x":2}],"items":[1,2]});
+    let patch = json!([
+        [{"op":"remove","path":"$.rows[*].x"}],
+        [{"op":"add","path":"$.items[*]","value":0}]
+    ]);
+    assert_eq!(
+        patched("partial", &base, &patch),
+        json!({"rows":[{},{"x":2}],"items":[0,1,0,2]})
+    );
+}
+
+#[test]
+fn independent_patches_keep_unrelated_chart_data_in_place() {
+    let mut chart = json!({"easy":[{"t":0}],"hard":[{"t":10}]});
+    let hard = chart["hard"].as_array().unwrap().as_ptr();
+    let patches = json!([
+        [{"op":"replace","path":"/easy/0/t","value":1}],
+        [{"op":"remove","path":"/missing"}],
+        [{"op":"replace","path":"/easy/0/t","value":2}]
+    ]);
+    let (changed, errors) = crate::mods::apply_json_patch(&mut chart, &patches).unwrap();
+    assert!(changed);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(chart["easy"][0]["t"], 2);
+    assert_eq!(chart["hard"].as_array().unwrap().as_ptr(), hard);
+}

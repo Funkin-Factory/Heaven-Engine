@@ -178,13 +178,13 @@ fn outside_cap(
         let intervals = (hz / fps).round();
         intervals >= 2.0 && near(hz / intervals)
     });
-    // Devices without timestamp queries have no GPU times; the rest still decides.
+    // Without a GPU sample we cannot rule out GPU saturation.
     gpu_seconds.sort_by(f64::total_cmp);
-    let gpu_busy = gpu_seconds
+    let gpu_idle = gpu_seconds
         .get(gpu_seconds.len() / 2)
-        .is_some_and(|median| median * fps >= GPU_BUSY_SHARE);
+        .is_some_and(|median| median * fps < GPU_BUSY_SHARE);
     let waiting = waiting_share >= WAITING_SHARE;
-    (steady && !late_vsync && !gpu_busy && waiting).then_some(FpsCap {
+    (steady && !late_vsync && gpu_idle && waiting).then_some(FpsCap {
         fps,
         expected: expected.fps,
     })

@@ -267,18 +267,17 @@ function on_story_change(e) clear_window_title() end
     for (ext, code) in [("rhai", rhai), ("lua", lua)] {
         let mut song = Song::load(ext, &[code]);
         let mut look = MenuScriptLook::default();
-        let stage = ScriptStateSnapshot::default();
-        let mut frame = MenuFrame {
-            state: "freeplay",
-            entered: true,
-            story: None,
-            story_variation: "default",
-            story_changed: false,
-            dt_s: 1.0 / 60.0,
-            results: None,
-            stage: &stage,
-        };
-        for expected in [Some("My mod - freeplay"), None] {
+        for (i, expected) in [Some("My mod - freeplay"), None].into_iter().enumerate() {
+            let frame = MenuFrame {
+                state: "freeplay",
+                entered: i == 0,
+                story: (i == 1).then_some(("week1", "hard")),
+                story_variation: "default",
+                story_changed: i == 1,
+                dt_s: 1.0 / 60.0,
+                results: None,
+                stage: ScriptStateSnapshot::default(),
+            };
             for cmd in run_menu_hooks(&mut song.host, &song.mods, &mut song.store, &look, frame) {
                 if let ScriptCommand::Log { message, .. } = &cmd {
                     assert_eq!(message, expected.unwrap_or(engine_title()), "{ext}");
@@ -287,9 +286,6 @@ function on_story_change(e) clear_window_title() end
                 }
             }
             assert_eq!(look.window_title.as_deref(), expected, "{ext}");
-            frame.entered = false;
-            frame.story = Some(("week1", "hard"));
-            frame.story_changed = true;
         }
         assert_eq!(look.generation, 0, "{ext}");
         assert!(song.host.runtime_errors.is_empty(), "{ext}");

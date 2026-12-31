@@ -507,6 +507,7 @@ impl ModRegistry {
         rel: &Path,
         content: &str,
         json: &mut Option<serde_json::Value>,
+        changed: &mut bool,
     ) {
         use serde_json::Value;
         for folder in [POLYMOD_MERGE_DIR, POLYMOD_APPEND_DIR] {
@@ -541,20 +542,35 @@ impl ModRegistry {
                 return;
             };
             if folder == POLYMOD_MERGE_DIR {
-                if json_patch::is_patch(&overlay) {
-                    for error in json_patch::apply(target, &overlay) {
+                if overlay.is_object() {
+                    Self::merge_json_value(target, overlay);
+                    *changed = true;
+                } else {
+                    let (applied, errors) = match json_patch::apply(target, &overlay) {
+                        Ok(result) => result,
+                        Err(err) => {
+                            report(err.to_string());
+                            *json = None;
+                            *changed = false;
+                            return;
+                        }
+                    };
+                    *changed |= applied;
+                    for error in errors {
                         report(format!("patch not applied: {error}"));
                     }
-                } else {
-                    Self::merge_json_value(target, overlay);
                 }
                 continue;
             }
             match (target, overlay) {
                 (Value::Object(fields), Value::Object(added)) => fields.extend(added),
                 (Value::Array(items), Value::Array(added)) => items.extend(added),
-                _ => report("not the same kind of JSON as the original file".to_string()),
+                _ => {
+                    report("not the same kind of JSON as the original file".to_string());
+                    continue;
+                }
             }
+            *changed = true;
         }
     }
 
@@ -563,10 +579,12 @@ impl ModRegistry {
     fn apply_overlays(&self, rel: &Path, mut content: String) -> Result<String, ModError> {
         if Self::is_json_path(rel) {
             let mut json = None;
+            let mut changed = false;
             for loaded_mod in &self.mods {
-                Self::apply_json_overlays(loaded_mod, rel, &content, &mut json);
+                Self::apply_json_overlays(loaded_mod, rel, &content, &mut json, &mut changed);
             }
-            return Ok(match json {
+            // Keep the original bytes (and replay hash) after rejected or read-only patches.
+            return Ok(match json.filter(|_| changed) {
                 Some(json) => json.to_string(),
                 None => content,
             });

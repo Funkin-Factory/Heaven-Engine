@@ -65,7 +65,11 @@ positions: `$.animations[?(@.name=='idle')].prefix`, `$.animations[*].frameRate`
 (`[?(@.offsets)]`).
 
 If one operation fails the whole patch is skipped and the orange panel says which and why. To make
-parts independent, write a list of patches: `[[...], [...]]`.
+parts independent, write a list of patches: `[[...], [...]]`. An empty list changes nothing.
+A JSONPath matching no destinations fails the operation, including a move or a positive test.
+An inverse test succeeds when nothing matches. A failed patch restores all earlier edits in
+that patch, including individual wildcard matches. Independent patches keep their own results.
+If no patch writes anything, the original bytes are kept so replays still recognize the chart.
 
 For simple changes the file can also be an object with the fields to change, which only this
 engine understands. Objects are merged and lists extended:

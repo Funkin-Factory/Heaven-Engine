@@ -632,6 +632,12 @@ History before this file exists only in `git log`.
 
 ### Fixed
 
+- Local VS Camellia port: TremENDouS and Nacreous Snowmelt return to normal scroll velocity one measure after each tempo ramp on both sides and all three difficulties. Added a local chart regression test.
+- Mods: malformed JSON patches and missing JSONPath destinations now leave the original data intact. A failed or read-only patch preserves the original bytes used by replays. Each independent patch records just the edits it may need to undo, avoiding a full chart copy per patch.
+- Menu scripts: `set_menu_input(false)` also blocks Back, Accept and the secret sequence on the title screen. Keyboard activity and popups reset the 37.5-second attract delay. Hold the bound Accept key to skip a trailer.
+- Tweens on menu objects stop when their screen closes so they cannot affect reused IDs. Global timers continue across screens. Idle scripts skip the stage snapshot when no hook or timer needs it. Single-consumer updates take ownership of the snapshot.
+- The FPS warning waits for GPU timing evidence. Failed readbacks no longer leave the timer stuck, and devices without GPU timestamps no longer get a speculative warning.
+- Tests: regression coverage for rollback, input, timers and GPU readback. The local VS Camellia test now uses the current atlas loader.
 - Tests: `failed_song_stem_does_not_stall_audio_mix` (`tests/unit/play_preload.rs`) failed at random on a busy computer. It ran 200 updates without waiting, which could end before the asset thread reported the missing file; it now waits for that report for up to 60 s, and so does the test beside it that waited 200 updates for an image.
 - Tests: two script effect tests (`tests/unit/audio_script_fx.rs`) failed at random on a busy computer. They slept 4 ms per chunk and assumed the effect's worker thread had kept up; they now wait until it has answered every block sent, for up to 60 s.
 - Tests: the two menu leak tests (`play_plugin`) failed at random on slow computers, as in CI. They counted images while some were still loading or while Story Mode's black wipe was still on screen; now they wait for both, and say what is pending if it never ends.
