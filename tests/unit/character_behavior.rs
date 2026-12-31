@@ -138,6 +138,71 @@ fn notes_do_not_cut_an_animation_played_with_ignore_other() {
 }
 
 #[test]
+fn a_note_in_the_frame_of_a_scripted_dance_is_sung() {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::{Assets, Image, Time};
+
+    use crate::play::characters::{CharacterActor, CharacterSyncState, sync_characters};
+    use crate::play::notes::NoteDirection;
+    use crate::play::notes::strum::strumline::CharNoteSignal;
+    use crate::play::scene::PlayState;
+    use crate::play::types::{PlayPhase, PlayStateParams};
+
+    // (animation of the script, forced, a note is hit, what is seen)
+    for (scripted, forced, note, expected) in [
+        ("danceLeftAlt", false, true, "singLEFT"),
+        ("idle", false, true, "singLEFT"),
+        // The beat does not put the idle in its place.
+        ("danceLeftAlt", false, false, "danceLeftAlt"),
+        ("danceLeftAlt", true, true, "danceLeftAlt"),
+        ("hey", false, true, "hey"),
+    ] {
+        let (mut world, entity) = spawned_actor(&[
+            ("idle", 4, false),
+            ("danceLeftAlt", 12, false),
+            ("hey", 12, false),
+            ("singLEFT", 4, false),
+        ]);
+        let mut state = PlayState::new(PlayStateParams::default());
+        state.phase = PlayPhase::Playing;
+        state.needs_reset = false;
+        state.conductor.current_step = 4;
+        if note {
+            let hit = CharNoteSignal::Hit {
+                direction: NoteDirection::Left,
+                note_kind: None,
+                good_judgement: Some(true),
+                combo: 1,
+            };
+            state.player_strumline.pending_char_events.push(hit);
+        }
+        world.insert_resource(state);
+        world.insert_resource(CharacterSyncState {
+            last_step: Some(3),
+            last_song_pos_ms: None,
+        });
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<Time>();
+        let mut actor = world.get_mut::<CharacterActor>(entity).expect("actor");
+        let actor = &mut *actor;
+        actor.bopper.dance_every = 1.0;
+        actor
+            .bopper
+            .play_animation(&mut actor.controller, scripted, forced, forced);
+        actor.script_anim_override = true;
+
+        world.run_system_once(sync_characters).expect("system runs");
+        let actor = world.get::<CharacterActor>(entity).expect("actor");
+        assert_eq!(
+            actor.controller.current_name(),
+            Some(expected),
+            "{scripted}, forced: {forced}, note: {note}"
+        );
+        assert!(!actor.script_anim_override);
+    }
+}
+
+#[test]
 fn a_paused_animation_holds_its_frame_until_another_plays() {
     use crate::animations::AnimationController;
 

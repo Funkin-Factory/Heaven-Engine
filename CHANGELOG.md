@@ -633,6 +633,7 @@ History before this file exists only in `git log`.
 
 ### Fixed
 
+- A character that a script made dance (`dance`, or `play_anim` of a `dance`/`idle` animation without forcing it) in the frame of a note did not sing that note, so notes on the beat were lost in songs that dance on every beat. Other scripted animations still take the place of the note.
 - Playing one song after another without going through a menu (Story Mode, the editor) kept the glyph atlases of every song in memory, about 2 MiB each time. They are dropped when the next song starts to load, as when leaving to the menus.
 - Local VS Camellia port: TremENDouS and Nacreous Snowmelt return to normal scroll velocity one measure after each tempo ramp on both sides and all three difficulties. Added a local chart regression test.
 - Mods: malformed JSON patches and missing JSONPath destinations now leave the original data intact. A failed or read-only patch preserves the original bytes used by replays. Each independent patch records just the edits it may need to undo, avoiding a full chart copy per patch.

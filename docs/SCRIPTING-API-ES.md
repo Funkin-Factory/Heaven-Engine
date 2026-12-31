@@ -106,7 +106,7 @@ fn on_create() {
 
 ## 4. Personajes y Animaciones
 
-- `play_anim(target, nombre[, force])` — reproduce una animación en `"bf"`, `"dad"`, `"gf"` (o cualquier personaje/prop). `force` es `true` por defecto; pásale `false` si no quieres reiniciar la animación cuando ya se está reproduciendo. Las notas no cortan una animación forzada de un personaje hasta que termina (`playAnimation(..., ignoreOther)` de V-Slice); `play_sing` y los aciertos esperan.
+- `play_anim(target, nombre[, force])` — reproduce una animación en `"bf"`, `"dad"`, `"gf"` (o cualquier personaje/prop). `force` es `true` por defecto; pásale `false` si no quieres reiniciar la animación cuando ya se está reproduciendo. Las notas no cortan una animación forzada de un personaje hasta que termina (`playAnimation(..., ignoreOther)` de V-Slice); `play_sing` y los aciertos esperan. Para un baile que se lanza a mano en cada beat, pásale `false`, así las notas pueden cortarlo.
 - `play_anim_frame(target, nombre, frame[, force])` — salta directamente a un frame concreto.
 - `dance(target[, force])` — reproduce el idle/baile (`force` es `false` por defecto).
 - `set_idle_suffix(target, sufijo)` — el baile reproduce `idle<sufijo>` o `danceLeft<sufijo>` / `danceRight<sufijo>`; las animaciones de canto no cambian (`idleSuffix` de V-Slice; `char_suffix` cambia ambas). `set_dance_alternate(target, alternar)` hace que el personaje alterne `danceLeft` / `danceRight` (`true`) o reproduzca `idle` (`false`); `nil` (en Rhai `()`) lo vuelve a decidir según tenga `danceLeft` (`shouldAlternate` de V-Slice). Ambos se reinician al reintentar.

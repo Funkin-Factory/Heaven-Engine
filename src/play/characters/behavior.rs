@@ -449,6 +449,15 @@ impl CharacterActor {
             .is_some_and(|n| n.starts_with("sing") && !n.ends_with("-end"))
     }
 
+    /// Dancing or idle, and not in an animation forced by a script, which nothing may cut.
+    pub(crate) fn is_in_free_dance(&self) -> bool {
+        self.bopper.can_play_other_anims
+            && self
+                .controller
+                .current_name()
+                .is_some_and(|n| n.starts_with("dance") || n.starts_with("idle"))
+    }
+
     pub fn is_playing_special_anim(&self) -> bool {
         if !self.bopper.can_play_other_anims {
             return !self.controller.is_finished();

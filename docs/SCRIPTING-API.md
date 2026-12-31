@@ -106,7 +106,7 @@ fn on_create() {
 
 ## 4. Characters & Animations
 
-- `play_anim(target, name[, force])` — plays an animation on `"bf"`, `"dad"`, `"gf"` (or a character/prop id). `force` defaults to `true`; pass `false` if you don't want to restart an animation that's already playing. A forced animation on a character is not cut by notes until it finishes (V-Slice `playAnimation(..., ignoreOther)`); `play_sing` and note hits wait for it.
+- `play_anim(target, name[, force])` — plays an animation on `"bf"`, `"dad"`, `"gf"` (or a character/prop id). `force` defaults to `true`; pass `false` if you don't want to restart an animation that's already playing. A forced animation on a character is not cut by notes until it finishes (V-Slice `playAnimation(..., ignoreOther)`); `play_sing` and note hits wait for it. For a dance played by hand on every beat pass `false`, so that notes can cut it.
 - `play_anim_frame(target, name, frame[, force])` — jumps directly to a specific frame.
 - `dance(target[, force])` — plays idle/bop dance (`force` defaults to `false`).
 - `set_idle_suffix(target, suffix)` — the dance plays `idle<suffix>` or `danceLeft<suffix>` / `danceRight<suffix>`; sing animations are not affected (V-Slice `idleSuffix`; `char_suffix` changes both). `set_dance_alternate(target, alternate)` makes the character alternate `danceLeft` / `danceRight` (`true`) or play `idle` (`false`); `nil` (Rhai `()`) picks it again from whether it has `danceLeft` (V-Slice `shouldAlternate`). Both reset on retry.
